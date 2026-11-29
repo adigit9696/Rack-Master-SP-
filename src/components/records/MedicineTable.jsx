@@ -19,6 +19,7 @@ import { sortItemsByRack } from '../../core/matching/rackSorter.js';
 import { getRackAuditHistory } from '../../core/storage/rackRepository.js';
 
 const PAGE_SIZE = 50;
+const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 export default function MedicineTable({
   masterMedicines = [],
@@ -45,11 +46,10 @@ export default function MedicineTable({
   const [debouncedQuery, setDebouncedQuery] = useState(searchQuery || '');
   const suggestionBoxRef = useRef(null);
 
-  // Debounce search query (160ms) to ensure 60fps responsiveness on low-spec hardware
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(searchQuery || '');
-    }, 160);
+    }, 150);
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
@@ -80,13 +80,15 @@ export default function MedicineTable({
       const nameUpper = (master.name || '').toUpperCase();
       const dailyMatch = dailyByCode.get(code) || dailyByName.get(nameUpper);
 
-      // Persistent staff-edited rack takes priority over master initial rack
       const currentRack = rackAssignments.has(code)
         ? rackAssignments.get(code)
         : master.initialRack || '';
 
+      const numCode = parseInt(code, 10);
+
       return {
         code,
+        numCode: Number.isNaN(numCode) ? Number.MAX_SAFE_INTEGER : numCode,
         name: master.name,
         unit: master.unit,
         company: master.company,
@@ -104,17 +106,17 @@ export default function MedicineTable({
     });
   }, [masterMedicines, dailyItems, rackAssignments]);
 
-  // Include uncataloged daily inward items + any custom / orphan rack assignments
+  // Include uncataloged daily inward items + orphan rack assignments
   const allDisplayRecords = useMemo(() => {
     const masterCodeSet = new Set(masterMedicines.map((m) => String(m.code)));
 
-    // 1. Uncataloged daily inwards
     const uncatalogedInwards = dailyItems
       .filter((d) => !d.matchedMasterCode && d.matchStatus === 'unmatched')
       .map((d) => {
         masterCodeSet.add(`NEW-${d.id}`);
         return {
           code: `NEW-${d.id}`,
+          numCode: Number.MAX_SAFE_INTEGER,
           name: d.rawDescription,
           unit: 'PCS',
           company: d.supplierName || 'New Supplier',
@@ -132,14 +134,15 @@ export default function MedicineTable({
         };
       });
 
-    // 2. Any orphan rack assignments from persistent storage not in masterMedicines
     const orphanRackRecords = [];
     if (rackAssignments && typeof rackAssignments.entries === 'function') {
       for (const [codeKey, rackVal] of rackAssignments.entries()) {
         const strKey = String(codeKey);
         if (!masterCodeSet.has(strKey) && !strKey.startsWith('NEW-')) {
+          const numCode = parseInt(strKey, 10);
           orphanRackRecords.push({
             code: strKey,
+            numCode: Number.isNaN(numCode) ? Number.MAX_SAFE_INTEGER : numCode,
             name: `MEDICINE #${strKey}`,
             unit: 'PCS',
             company: 'Custom Record',
@@ -161,18 +164,31 @@ export default function MedicineTable({
 
     const combined = [...mergedRecords, ...uncatalogedInwards, ...orphanRackRecords];
 
-    // Pre-compute unified uppercase search token on each item to eliminate repeated string conversions
     return combined.map((r) => ({
       ...r,
       searchIndex: `${r.name || ''} ${r.code || ''} ${r.currentRack || ''} ${r.company || ''}`.toUpperCase(),
     }));
   }, [mergedRecords, dailyItems, rackAssignments, masterMedicines]);
 
-  // Filtering with pre-indexed tokens and debounced search
+  const counts = useMemo(() => {
+    let fuzzy = 0;
+    let unmatched = 0;
+    for (const d of dailyItems) {
+      if (d.matchStatus === 'fuzzy') fuzzy++;
+      if (d.matchStatus === 'unmatched') unmatched++;
+    }
+    return {
+      all: allDisplayRecords.length,
+      inward: dailyItems.length,
+      fuzzy,
+      unmatched,
+    };
+  }, [allDisplayRecords.length, dailyItems]);
+
+  // Filtering and sorting
   const filteredRecords = useMemo(() => {
     let list = allDisplayRecords;
 
-    // Filter Tabs
     if (activeFilter === 'inward') {
       list = list.filter((r) => r.hasPurchase);
     } else if (activeFilter === 'fuzzy') {
@@ -183,36 +199,31 @@ export default function MedicineTable({
       list = list.filter((r) => !!r.currentRack);
     }
 
-    // Debounced search query filter (fast single substring check)
     if (debouncedQuery && debouncedQuery.trim()) {
       const q = debouncedQuery.trim().toUpperCase();
       list = list.filter((r) => r.searchIndex.includes(q));
     }
 
-    // Sorting
     if (sortMode === 'rack') {
       list = sortItemsByRack(list, (r) => r.currentRack);
     } else if (sortMode === 'name') {
-      list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+      list = [...list].sort((a, b) => NAME_COLLATOR.compare(a.name || '', b.name || ''));
     } else {
-      // Code sort
       list = [...list].sort((a, b) => {
-        const numA = parseInt(a.code, 10);
-        const numB = parseInt(b.code, 10);
-        if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
-        return a.code.localeCompare(b.code);
+        if (a.numCode !== b.numCode) return a.numCode - b.numCode;
+        return NAME_COLLATOR.compare(a.code, b.code);
       });
     }
 
     return list;
   }, [allDisplayRecords, activeFilter, debouncedQuery, sortMode]);
 
-  // Pagination calculation
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE));
   const paginatedRecords = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE;
+    const safePage = Math.min(currentPage, totalPages);
+    const start = (safePage - 1) * PAGE_SIZE;
     return filteredRecords.slice(start, start + PAGE_SIZE);
-  }, [filteredRecords, currentPage]);
+  }, [filteredRecords, currentPage, totalPages]);
 
   const handleOpenAudit = async (record) => {
     setAuditTarget(record);
@@ -220,7 +231,6 @@ export default function MedicineTable({
     setAuditHistory(logs);
   };
 
-  // Fast suggestions lookup with early exit (max 6 matches)
   const suggestions = useMemo(() => {
     if (!searchQuery || !searchQuery.trim()) return [];
     const q = searchQuery.trim().toUpperCase();
@@ -245,13 +255,44 @@ export default function MedicineTable({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const filterTabs = [
+    {
+      key: 'all',
+      label: `All Master (${counts.all.toLocaleString()})`,
+      activeClass: 'bg-forest-900 text-white border-forest-900',
+      idleClass: 'bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200',
+    },
+    {
+      key: 'inward',
+      label: `Today's Inward (${counts.inward})`,
+      activeClass: 'bg-emerald-700 text-white border-emerald-700',
+      idleClass: 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100 border-emerald-200',
+    },
+    {
+      key: 'fuzzy',
+      label: `To Check (${counts.fuzzy})`,
+      activeClass: 'bg-amber-600 text-white border-amber-600',
+      idleClass: 'bg-amber-50 text-amber-900 hover:bg-amber-100 border-amber-200',
+    },
+    {
+      key: 'unmatched',
+      label: `No Match (${counts.unmatched})`,
+      activeClass: 'bg-rose-700 text-white border-rose-700',
+      idleClass: 'bg-rose-50 text-rose-900 hover:bg-rose-100 border-rose-200',
+    },
+  ];
+
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm flex flex-col overflow-hidden">
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-card flex flex-col overflow-hidden">
       {/* Top Search Bar with Live Suggestion List */}
-      <div className="p-4 bg-slate-50/80 border-b border-slate-200/80">
+      <div className="p-4 bg-slate-50 border-b border-slate-200">
         <div className="relative w-full" ref={suggestionBoxRef}>
           <div className="relative">
-            <MagnifyingGlass size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <MagnifyingGlass
+              size={17}
+              weight="bold"
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+            />
             <input
               type="text"
               value={searchQuery}
@@ -261,8 +302,8 @@ export default function MedicineTable({
                 setCurrentPage(1);
               }}
               onFocus={() => setShowSuggestions(true)}
-              placeholder="Search medicine name, code, company or rack (A1, BOX 2)..."
-              className="w-full pl-10 pr-9 py-2.5 text-xs rounded-xl bg-white border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 font-medium text-slate-900 placeholder:text-slate-400 shadow-xs"
+              placeholder="Search medicine name, SKU code, company, or shelf rack (A1, BOX 2, PICHE)..."
+              className="w-full pl-10 pr-10 py-2.5 text-xs rounded-xl bg-white border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700 font-medium text-slate-900 placeholder:text-slate-400 shadow-xs"
             />
             {searchQuery && (
               <button
@@ -271,22 +312,20 @@ export default function MedicineTable({
                   onSearchChange('');
                   setShowSuggestions(false);
                 }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
               >
                 <XCircle size={16} weight="fill" />
               </button>
             )}
           </div>
 
-          {/* Suggestion List (Appears as soon as name is typed) */}
+          {/* Suggestion List */}
           {showSuggestions && suggestions.length > 0 && (
             <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden max-h-64 overflow-y-auto">
-              <div className="p-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] font-semibold text-slate-500">
-                <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                  <span>Matches ({suggestions.length})</span>
-                </span>
-                <span className="text-[10px] text-slate-400 font-mono">Click item to filter</span>
+              <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] font-semibold text-slate-500">
+                <span>Quick Matches ({suggestions.length})</span>
+                <span className="text-[10px] text-slate-400 font-mono">Click to filter table</span>
               </div>
               <div className="divide-y divide-slate-100">
                 {suggestions.map((item) => (
@@ -297,24 +336,24 @@ export default function MedicineTable({
                       setShowSuggestions(false);
                       setCurrentPage(1);
                     }}
-                    className="p-2.5 hover:bg-emerald-50/70 cursor-pointer flex items-center justify-between gap-3 transition-colors text-xs group"
+                    className="p-2.5 hover:bg-emerald-50 cursor-pointer flex items-center justify-between gap-3 transition-colors text-xs group"
                   >
                     <div className="min-w-0">
-                      <div className="font-bold text-slate-900 group-hover:text-emerald-900 truncate">
+                      <div className="font-bold text-slate-900 group-hover:text-emerald-950 truncate">
                         {item.name}
                       </div>
-                      <div className="text-[10px] text-slate-400 flex items-center gap-2 mt-0.5">
-                        <span className="font-mono text-slate-500">#{item.code}</span>
+                      <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
+                        <span className="font-mono">#{item.code}</span>
                         {item.company && <span className="truncate">· {item.company}</span>}
                       </div>
                     </div>
                     <div className="shrink-0 flex items-center gap-2">
                       {item.currentRack ? (
-                        <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white font-mono text-[11px] font-bold">
+                        <span className="px-2 py-0.5 rounded bg-forest-900 text-white font-mono text-[11px] font-bold">
                           {item.currentRack}
                         </span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 font-mono text-[10px]">
+                        <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[10px] font-semibold">
                           No Rack
                         </span>
                       )}
@@ -328,109 +367,72 @@ export default function MedicineTable({
       </div>
 
       {/* Table Toolbar */}
-      <div className="p-4 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white">
+      <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white">
         {/* Filter Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 scroll-smooth">
-          <button
-            onClick={() => {
-              onFilterChange('all');
-              setCurrentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
-              activeFilter === 'all'
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            All Master ({allDisplayRecords.length.toLocaleString()})
-          </button>
-
-          <button
-            onClick={() => {
-              onFilterChange('inward');
-              setCurrentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
-              activeFilter === 'inward'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-            }`}
-          >
-            Today's Inward ({dailyItems.length})
-          </button>
-
-          <button
-            onClick={() => {
-              onFilterChange('fuzzy');
-              setCurrentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
-              activeFilter === 'fuzzy'
-                ? 'bg-amber-600 text-white shadow-xs'
-                : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-            }`}
-          >
-            To Check ({dailyItems.filter((d) => d.matchStatus === 'fuzzy').length})
-          </button>
-
-          <button
-            onClick={() => {
-              onFilterChange('unmatched');
-              setCurrentPage(1);
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap ${
-              activeFilter === 'unmatched'
-                ? 'bg-rose-600 text-white shadow-xs'
-                : 'bg-rose-50 text-rose-800 hover:bg-rose-100'
-            }`}
-          >
-            No Match ({dailyItems.filter((d) => d.matchStatus === 'unmatched').length})
-          </button>
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+          {filterTabs.map((tab) => {
+            const isActive = activeFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => {
+                  onFilterChange(tab.key);
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
+                  isActive ? tab.activeClass : tab.idleClass
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Toolbar Controls: Add Medicine, Sort, & Edit Mode */}
-        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          {/* Add Medicine Button */}
+        {/* Toolbar Controls */}
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {onAddMedicine && (
             <button
+              type="button"
               onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-all active:scale-[0.98]"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs transition-all active:scale-[0.98]"
             >
-              <Plus size={15} weight="bold" />
+              <Plus size={14} weight="bold" />
               <span>Add Medicine</span>
             </button>
           )}
 
-          {/* Natural Rack Sequence Sort Toggle */}
           <button
+            type="button"
             onClick={() => setSortMode(sortMode === 'rack' ? 'code' : 'rack')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
               sortMode === 'rack'
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
             }`}
           >
             <SortAscending size={15} weight="bold" />
-            <span>{sortMode === 'rack' ? 'Aisle Rack Order' : 'Sort by Rack'}</span>
+            <span>{sortMode === 'rack' ? 'Sorted: Aisle Rack' : 'Sort by Rack'}</span>
           </button>
 
-          {/* Edit Mode Toggle Switch with PIN Protection */}
           <button
+            type="button"
             onClick={handleEditModeClick}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shadow-xs ${
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all active:scale-[0.98] ${
               isEditMode
-                ? 'bg-emerald-600 text-white hover:bg-emerald-700 ring-2 ring-emerald-500/20'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'
+                ? 'bg-emerald-700 text-white border-emerald-700 ring-2 ring-emerald-600/20'
+                : 'bg-slate-100 text-slate-800 hover:bg-slate-200 border-slate-200'
             }`}
           >
             {isEditMode ? (
               <>
-                <LockSimpleOpen size={15} weight="bold" />
+                <LockSimpleOpen size={14} weight="bold" />
                 <span>Edit Mode ON</span>
               </>
             ) : (
               <>
-                <LockSimple size={15} weight="bold" />
+                <LockSimple size={14} weight="bold" />
                 <span>Edit Rack Mode</span>
               </>
             )}
@@ -438,48 +440,66 @@ export default function MedicineTable({
         </div>
       </div>
 
-      {/* Main Records Table with Sticky Headers & Viewport Max Height */}
-      <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-270px)] min-h-[420px] relative scroll-smooth overscroll-contain border-b border-slate-200">
+      {/* Active Edit Mode Status Strip */}
+      {isEditMode && (
+        <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-xs text-emerald-900">
+          <span className="font-semibold">
+            Rack Edit Mode Active — Click any Rack Location field, type or pick from suggestions, and press Enter to save.
+          </span>
+          <button
+            type="button"
+            onClick={onToggleEditMode}
+            className="text-[11px] font-bold underline hover:text-emerald-950 shrink-0"
+          >
+            Lock Editing
+          </button>
+        </div>
+      )}
+
+      {/* Main Records Table */}
+      <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[400px] relative border-b border-slate-200">
         <table className="w-full text-left border-collapse text-xs">
-          <thead className="sticky top-0 z-10 bg-slate-100 shadow-xs">
+          <thead className="sticky top-0 z-10 bg-slate-100">
             <tr className="border-b border-slate-300 text-slate-700 font-semibold uppercase tracking-wider font-mono text-[10.5px]">
-              <th className="py-3 px-4 w-16 bg-slate-100">Code</th>
-              <th className="py-3 px-4 min-w-[320px] bg-slate-100">Medicine Description</th>
-              <th className="py-3 px-4 min-w-[180px] bg-slate-100">Manufacturer / Company</th>
+              <th className="py-3 px-4 w-20 bg-slate-100">Code</th>
+              <th className="py-3 px-4 min-w-[300px] bg-slate-100">Medicine Description</th>
+              <th className="py-3 px-4 min-w-[170px] bg-slate-100">Manufacturer / Company</th>
               <th className="py-3 px-4 w-40 bg-slate-100">Rack Location</th>
-              <th className="py-3 px-3 text-center w-24 bg-slate-100">Status</th>
+              <th className="py-3 px-3 text-center w-28 bg-slate-100">Status</th>
               <th className="py-3 px-3 text-center w-14 bg-slate-100">Log</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 bg-white">
             {paginatedRecords.length === 0 ? (
               <tr>
-                <td colSpan={6} className="py-12 text-center text-slate-400">
-                  <p className="text-sm font-semibold">No medicines match your filter or search.</p>
-                  <p className="text-xs mt-1">Try clearing your search query or switching tabs.</p>
+                <td colSpan={6} className="py-14 text-center text-slate-500">
+                  <p className="text-sm font-bold text-slate-700">No medicines match your current filter.</p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Try clearing the search box or switching to All Master.
+                  </p>
                 </td>
               </tr>
             ) : (
               paginatedRecords.map((item) => (
                 <tr
                   key={item.code}
-                  className={`hover:bg-slate-50/80 transition-colors ${
-                    item.hasPurchase ? 'bg-emerald-50/20' : ''
+                  className={`hover:bg-slate-50 transition-colors ${
+                    item.hasPurchase ? 'bg-emerald-50/25 border-l-2 border-l-emerald-600' : ''
                   }`}
                 >
-                  {/* Code */}
-                  <td className="py-3 px-4 font-mono text-slate-500 font-medium font-mono-numbers">
+                  <td className="py-2.5 px-4 font-mono text-slate-500 font-medium font-mono-numbers">
                     {item.code}
                   </td>
 
-                  {/* Medicine Name */}
-                  <td className="py-3 px-4">
+                  <td className="py-2.5 px-4">
                     <div className="font-bold text-slate-900 tracking-tight leading-snug">
                       {item.name}
                     </div>
                     {item.hasPurchase && item.supplierName && (
-                      <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
-                        <span className="truncate">Supplier: {item.supplierName} {item.billNo ? `(Bill: ${item.billNo})` : ''}</span>
+                      <div className="text-[10.5px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                        <span className="truncate">
+                          {item.supplierName} {item.billNo ? `· Bill ${item.billNo}` : ''}
+                        </span>
                         {item.dailyClosingStock && item.dailyClosingStock !== '-' && (
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[9.5px] font-semibold shrink-0">
                             C.Stock: {item.dailyClosingStock}
@@ -489,13 +509,11 @@ export default function MedicineTable({
                     )}
                   </td>
 
-                  {/* Company */}
-                  <td className="py-3 px-4 text-slate-600 truncate max-w-[220px]">
+                  <td className="py-2.5 px-4 text-slate-600 truncate max-w-[220px]">
                     {item.company || '-'}
                   </td>
 
-                  {/* Rack Location (Inline Editable in Edit Mode) */}
-                  <td className="py-2.5 px-4">
+                  <td className="py-2 px-4">
                     <RackEditCell
                       medicineCode={item.code}
                       currentRack={item.currentRack}
@@ -505,28 +523,24 @@ export default function MedicineTable({
                     />
                   </td>
 
-                  {/* Status Badge */}
-                  <td className="py-3 px-3 text-center">
+                  <td className="py-2.5 px-3 text-center">
                     {item.matchStatus ? (
-                      <Badge
-                        status={item.matchStatus}
-                        confidence={item.matchConfidence}
-                      />
+                      <Badge status={item.matchStatus} confidence={item.matchConfidence} />
                     ) : item.currentRack ? (
-                      <span className="text-[10px] text-slate-400 font-mono">Catalog</span>
+                      <span className="text-[10px] text-slate-500 font-mono font-medium">Catalog</span>
                     ) : (
-                      <span className="text-[10px] text-rose-500 font-mono">No Rack</span>
+                      <span className="text-[10px] text-rose-600 font-mono font-semibold">No Rack</span>
                     )}
                   </td>
 
-                  {/* Audit History Trigger */}
-                  <td className="py-3 px-3 text-center">
+                  <td className="py-2.5 px-3 text-center">
                     <button
+                      type="button"
                       onClick={() => handleOpenAudit(item)}
                       title="View Rack Audit Trail"
-                      className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
                     >
-                      <ClockCounterClockwise size={15} />
+                      <ClockCounterClockwise size={15} weight="bold" />
                     </button>
                   </td>
                 </tr>
@@ -537,35 +551,39 @@ export default function MedicineTable({
       </div>
 
       {/* Pagination Footer */}
-      <div className="p-4 bg-slate-50/70 flex items-center justify-between text-xs text-slate-500 font-mono shrink-0">
+      <div className="p-3.5 px-4 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 font-mono shrink-0">
         <div>
-          Showing {paginatedRecords.length > 0 ? (currentPage - 1) * PAGE_SIZE + 1 : 0} to{' '}
-          {Math.min(currentPage * PAGE_SIZE, filteredRecords.length)} of{' '}
+          Showing {paginatedRecords.length > 0 ? (Math.min(currentPage, totalPages) - 1) * PAGE_SIZE + 1 : 0} to{' '}
+          {Math.min(Math.min(currentPage, totalPages) * PAGE_SIZE, filteredRecords.length)} of{' '}
           {filteredRecords.length.toLocaleString()} items
         </div>
 
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
+            disabled={currentPage <= 1}
+            aria-label="Previous page"
             className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 transition-colors"
           >
-            <CaretLeft size={16} />
+            <CaretLeft size={15} weight="bold" />
           </button>
-          <span className="px-2 font-bold text-slate-700">
-            Page {currentPage} of {totalPages}
+          <span className="px-2 font-bold text-slate-800">
+            Page {Math.min(currentPage, totalPages)} of {totalPages}
           </span>
           <button
+            type="button"
             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            disabled={currentPage === totalPages}
+            disabled={currentPage >= totalPages}
+            aria-label="Next page"
             className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 transition-colors"
           >
-            <CaretRight size={16} />
+            <CaretRight size={15} weight="bold" />
           </button>
         </div>
       </div>
 
-      {/* Add Medicine Modal */}
+      {/* Modals */}
       <AddMedicineModal
         isOpen={showAddModal}
         onClose={() => setShowAddModal(false)}
@@ -573,7 +591,6 @@ export default function MedicineTable({
         storeRacks={storeRacks}
       />
 
-      {/* Audit History Modal */}
       {auditTarget && (
         <AuditHistoryModal
           medicine={auditTarget}
@@ -582,7 +599,6 @@ export default function MedicineTable({
         />
       )}
 
-      {/* 4-Digit Security PIN Modal */}
       <PinPromptModal
         isOpen={showPinModal}
         onClose={() => setShowPinModal(false)}

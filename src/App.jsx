@@ -12,7 +12,7 @@ import MedicineTable from './components/records/MedicineTable.jsx';
 import A4PrintSheet from './components/print/A4PrintSheet.jsx';
 import SettingsView from './components/settings/SettingsView.jsx';
 
-import { getAllMasterMedicines, saveMasterCatalog, getMasterCount, addSingleMasterMedicine } from './core/storage/catalogRepository.js';
+import { getAllMasterMedicines, saveMasterCatalog, addSingleMasterMedicine } from './core/storage/catalogRepository.js';
 import { getAllRackAssignments, saveRackAssignment, getStoreRackList } from './core/storage/rackRepository.js';
 import { getLatestDailySession, saveDailySession, clearDailySessions, getSetting, saveSetting } from './core/storage/dailyRepository.js';
 
@@ -23,6 +23,7 @@ import { reconcileDailyInward } from './core/matching/multiTierMatcher.js';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [masterMedicines, setMasterMedicines] = useState([]);
   const [rackAssignments, setRackAssignments] = useState(new Map());
   const [storeRacks, setStoreRacks] = useState([]);
@@ -57,16 +58,18 @@ export default function App() {
     }, 4000);
   }, []);
 
-  // Global Escape (Esc) Key Listener to navigate back or close menus/options & reveal upload
+  // Global Escape (Esc) Key Listener to navigate back or reveal upload (respects open modals)
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented || document.querySelector('[data-modal-open="true"]')) {
+          return;
+        }
         setToast(null);
-        // If not on dashboard, navigate back to dashboard
+        setSidebarOpen(false);
         if (activeTab !== 'dashboard') {
           setActiveTab('dashboard');
         }
-        // Re-reveal upload section when Esc is pressed
         setShowUploadSection(true);
       }
     };
@@ -154,7 +157,7 @@ export default function App() {
           setDailyInwardItems(session.items || []);
           setDailySuppliers(consolidateSuppliers(session.suppliers || []));
           setDailySummary(session.summary || null);
-          setShowUploadSection(false); // Hide upload section once an existing session is loaded
+          setShowUploadSection(false);
         }
       } catch (err) {
         console.error('Storage initialization failed:', err);
@@ -168,13 +171,9 @@ export default function App() {
     try {
       setIsProcessing(true);
 
-      // 1. Parse PDF Invoice with merged canonical suppliers
       const pdfResult = await parsePdfSupplyInvoice(pdfFile);
-
-      // 2. Parse Daily Closing Stock with multi-index lookup
       const stockResult = await parseCurrentStockExcel(stockFile);
 
-      // 3. Date Reconciliation Check
       if (pdfResult.reportDate && stockResult.reportDate && pdfResult.reportDate !== stockResult.reportDate) {
         showToast(
           'Date Mismatch Warning',
@@ -183,7 +182,6 @@ export default function App() {
         );
       }
 
-      // 4. Reconcile against Master Catalog & Persistent Racks using stockIndex
       const reconciliation = reconcileDailyInward(
         pdfResult.items,
         stockResult,
@@ -191,14 +189,12 @@ export default function App() {
         rackAssignments
       );
 
-      // Update supplier groups with reconciled rack coordinates
       const reconciledMap = new Map(reconciliation.reconciledItems.map((it) => [it.id, it]));
       const updatedSuppliers = pdfResult.suppliers.map((sup) => ({
         ...sup,
         items: sup.items.map((it) => reconciledMap.get(it.id) || it),
       }));
 
-      // 5. Persist Session to IndexedDB
       const sessionData = {
         reportDate: pdfResult.reportDate || stockResult.reportDate,
         totalPurchasedLines: reconciliation.summary.totalItems,
@@ -214,7 +210,7 @@ export default function App() {
       setDailyInwardItems(reconciliation.reconciledItems);
       setDailySuppliers(updatedSuppliers);
       setDailySummary(reconciliation.summary);
-      setShowUploadSection(false); // Automatically hide upload section once processed!
+      setShowUploadSection(false);
 
       showToast(
         'Daily Inward Reconciled',
@@ -229,17 +225,17 @@ export default function App() {
     }
   };
 
-  // Handle Staff Rack Assignment Update
+  // Handle Staff Rack Assignment Update (Optimized for HDD: incremental in-memory rack list update)
   const handleSaveRack = async (medicineCode, newRack) => {
     try {
       await saveRackAssignment(medicineCode, newRack, 'Dispensary Staff');
       const strCode = String(medicineCode);
+      const cleanRack = String(newRack || '').trim().toUpperCase();
 
-      // Update in-memory assignments
       setRackAssignments((prev) => {
         const next = new Map(prev);
-        next.set(medicineCode, newRack);
-        next.set(strCode, newRack);
+        next.set(medicineCode, cleanRack);
+        next.set(strCode, cleanRack);
         return next;
       });
 
@@ -250,34 +246,22 @@ export default function App() {
         item.id === medicineCode ||
         `NEW-${item.id}` === strCode;
 
-      // Synchronize across daily inward items
       setDailyInwardItems((prev) =>
-        prev.map((item) => {
-          if (isMatch(item)) {
-            return { ...item, rackLocation: newRack };
-          }
-          return item;
-        })
+        prev.map((item) => (isMatch(item) ? { ...item, rackLocation: cleanRack } : item))
       );
 
-      // Synchronize across supplier group items for immediate dashboard update
       setDailySuppliers((prev) =>
         prev.map((sup) => ({
           ...sup,
-          items: sup.items.map((item) => {
-            if (isMatch(item)) {
-              return { ...item, rackLocation: newRack };
-            }
-            return item;
-          }),
+          items: sup.items.map((item) => (isMatch(item) ? { ...item, rackLocation: cleanRack } : item)),
         }))
       );
 
-      // Refresh store rack autocomplete list
-      const updatedRacks = await getStoreRackList();
-      setStoreRacks(updatedRacks);
+      if (cleanRack) {
+        setStoreRacks((prev) => (prev.includes(cleanRack) ? prev : [...prev, cleanRack].sort()));
+      }
 
-      showToast('Rack Updated', `Location for code #${medicineCode} saved as ${newRack || 'UNASSIGNED'}`);
+      showToast('Rack Updated', `Location for code #${medicineCode} saved as ${cleanRack || 'UNASSIGNED'}`);
     } catch (err) {
       console.error('Failed to save rack:', err);
       showToast('Save Error', 'Failed to update rack location.', 'error');
@@ -292,16 +276,18 @@ export default function App() {
         await saveRackAssignment(record.code, medicineData.rack, 'Staff Manual Entry');
       }
 
-      // Refresh in-memory state
-      const [updatedMeds, updatedAssignments, updatedRacks] = await Promise.all([
+      const [updatedMeds, updatedAssignments] = await Promise.all([
         getAllMasterMedicines(),
         getAllRackAssignments(),
-        getStoreRackList(),
       ]);
 
       setMasterMedicines(updatedMeds);
       setRackAssignments(updatedAssignments);
-      setStoreRacks(updatedRacks);
+      if (record.initialRack) {
+        setStoreRacks((prev) =>
+          prev.includes(record.initialRack) ? prev : [...prev, record.initialRack].sort()
+        );
+      }
 
       showToast('Medicine Added', `${record.name} registered (#${record.code})`);
       return record;
@@ -362,6 +348,8 @@ export default function App() {
       await saveSetting('store_profile', data.storeProfile);
       setStoreProfile(data.storeProfile);
     }
+    const racks = await getStoreRackList();
+    setStoreRacks(racks);
     showToast('Backup Restored', 'System restored successfully.');
   };
 
@@ -378,7 +366,7 @@ export default function App() {
     }
   };
 
-  // Toggle Edit Mode with optional PIN
+  // Toggle Edit Mode
   const handleToggleEditMode = () => {
     if (!isEditMode) {
       setIsEditMode(true);
@@ -390,7 +378,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen bg-slate-50 text-slate-900 overflow-hidden font-sans">
+    <div className="app-shell flex h-screen bg-canvas text-slate-900 overflow-hidden font-sans">
       {/* Opening Splash Screen Animation (Powered by Oasis Medteck) */}
       <SplashAnimation />
 
@@ -402,6 +390,7 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={(tabId) => {
           setActiveTab(tabId);
+          setSidebarOpen(false);
           if (tabId === 'dashboard' && !dailySession) {
             setShowUploadSection(true);
           }
@@ -409,12 +398,15 @@ export default function App() {
         masterCount={masterMedicines.length}
         inwardCount={dailyInwardItems.length}
         readinessPercent={dailySummary ? dailySummary.readinessPercent : 0}
+        isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
       />
 
       {/* Main App Workspace */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div className="app-workspace flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Topbar */}
         <Topbar
+          storeProfile={storeProfile}
           reportDate={dailySession ? dailySession.reportDate : null}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
@@ -426,13 +418,13 @@ export default function App() {
           onNavigateRecords={() => {
             if (activeTab !== 'records') setActiveTab('records');
           }}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
         />
 
         {/* Dynamic Viewport Container */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 scroll-smooth overscroll-contain">
+        <main className="app-main flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 scroll-smooth">
           {activeTab === 'dashboard' && (
             <div className="max-w-6xl mx-auto space-y-6">
-              {/* Daily Inward Folder Dropzone (Hidden once uploaded; reappears on Esc or button click) */}
               {showUploadSection && (
                 <DailyDropzone
                   onProcessFolder={handleProcessFolder}
@@ -441,7 +433,6 @@ export default function App() {
                 />
               )}
 
-              {/* Daily Reconciliation KPI Cards */}
               <DailySummary
                 summary={dailySummary}
                 reportDate={dailySession ? dailySession.reportDate : null}
@@ -452,7 +443,6 @@ export default function App() {
                 }}
               />
 
-              {/* Daily Supplier Inward Breakdown with Inline Medicines Table */}
               <SupplierBreakdown
                 suppliers={dailySuppliers}
                 onSaveRack={handleSaveRack}
@@ -483,7 +473,7 @@ export default function App() {
           )}
 
           {activeTab === 'print' && (
-            <div className="max-w-5xl mx-auto">
+            <div className="print-outer-wrap max-w-5xl mx-auto">
               <A4PrintSheet
                 reportDate={dailySession ? dailySession.reportDate : null}
                 dailyInwardItems={dailyInwardItems}
@@ -504,13 +494,14 @@ export default function App() {
               onSaveStoreProfile={async (p) => {
                 await saveSetting('store_profile', p);
                 setStoreProfile(p);
-                showToast('Settings Saved', 'Pharmacy details updated.');
+                showToast('Settings Saved', 'Pharmacy details and security PIN updated.');
               }}
               adminPin={adminPin}
               onSaveAdminPin={async (pin) => {
                 await saveSetting('admin_pin', pin);
                 setAdminPin(pin);
               }}
+              onShowToast={showToast}
             />
           )}
         </main>

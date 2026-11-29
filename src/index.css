@@ -1,29 +1,34 @@
-@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
 @layer base {
   :root {
-    --font-heading: 'Outfit', sans-serif;
-    --font-sans: 'Plus Jakarta Sans', sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-heading: 'Outfit', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
 
-    /* Theme Tokens: Emerald Tech */
-    --brand-dark: #072820;
+    /* Clinical Forest Emerald Tokens (100% sRGB Hex for Windows 7 Chrome 109+) */
+    --brand-dark: #041410;
+    --brand-forest: #071E19;
     --brand-primary: #0A3A2F;
-    --brand-emerald: #10B981;
+    --brand-emerald: #059669;
     --brand-emerald-soft: #ECFDF5;
     --brand-emerald-dark: #065F46;
 
     /* Semantic Accents */
     --gold: #D97706;
-    --gold-soft: #FEF3C7;
+    --gold-soft: #FFFBEB;
     --rose: #E11D48;
-    --rose-soft: #FFE4E6;
+    --rose-soft: #FFF1F2;
     --blue: #2563EB;
     --blue-soft: #EFF6FF;
   }
 
   body {
     font-family: var(--font-sans);
+    background-color: #F4F6F5;
+    color: #0F172A;
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -42,65 +47,132 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #ECEFEF;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #CBD5E1;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #94A3B8;
 }
 
-/* Professional A4 Print Stylesheet (Multi-page Unfolded Layout) */
+/* Accessibility & Low-Spec Reduced Motion Support */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Professional A4 Print Stylesheet (Per-Supplier Pagination + Chrome 109 Compatible) */
 @media print {
   @page {
     size: A4 portrait;
     margin: 8mm 8mm 10mm 8mm;
   }
 
-  html, body, #root, .flex.h-screen, .flex-1, main {
+  html,
+  body,
+  #root,
+  .app-shell,
+  .app-workspace,
+  .app-main,
+  .print-outer-wrap {
     height: auto !important;
     min-height: auto !important;
     max-height: none !important;
     overflow: visible !important;
     position: static !important;
+    display: block !important;
     background: #ffffff !important;
     color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
   }
 
-  /* Hide screen elements when printing */
-  .no-print, nav, aside, .sidebar, .topbar, header, button:not(.print-allow) {
+  /* Hide screen-only UI chrome when printing */
+  .no-print,
+  nav,
+  aside,
+  .sidebar,
+  .topbar,
+  header.app-topbar,
+  button:not(.print-allow) {
     display: none !important;
   }
 
-  /* Unfold print container */
-  .print-only-container {
+  .print-desk-viewport {
+    background: #ffffff !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
     display: block !important;
+  }
+
+  .supplier-sheet {
     width: 100% !important;
     max-width: 100% !important;
+    min-height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
-    box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
-  .overflow-x-auto, .overflow-y-auto {
-    overflow: visible !important;
-    max-height: none !important;
+  /* Force each supplier sheet to begin on a fresh physical A4 page */
+  .supplier-sheet-break {
+    page-break-before: always !important;
+    break-before: page !important;
   }
 
-  /* Prevent awkward row breaks while allowing supplier sections to span pages */
-  tr {
+  /* Keep small compact supplier blocks intact so no list is cut off mid-way */
+  .supplier-compact-block {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
 
-  .supplier-section {
+  .supplier-compact-block-large {
+    page-break-before: always !important;
+    break-before: page !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
+  }
+
+  .print-letterhead,
+  .print-supplier-banner,
+  .print-sheet-footer {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .print-supplier-banner {
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  .overflow-x-auto,
+  .overflow-y-auto {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  tr {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
   }
 
   thead {

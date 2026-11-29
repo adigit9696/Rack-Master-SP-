@@ -6,13 +6,17 @@
  */
 
 const HINDI_LANDMARK_PRIORITY = {
-  'PICHE': 900,
-  'BAGAL': 910,
+  PICHE: 900,
+  BAGAL: 910,
   'BAGAL ME': 911,
-  'UPAR': 920,
-  'NICHE': 930,
-  'AAGYE': 940,
+  UPAR: 920,
+  NICHE: 930,
+  AAGYE: 940,
 };
+
+// Re-used collators eliminate repeated Intl.Collator instantiation during 5,000+ row sorts on legacy CPUs
+const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const TEXT_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 export function naturalCompare(aRack, bRack) {
   const a = (aRack || '').trim().toUpperCase();
@@ -34,18 +38,17 @@ export function naturalCompare(aRack, bRack) {
   if (!aHindi && bHindi) return -1;
 
   // Standard natural alphanumeric sort
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  return NATURAL_COLLATOR.compare(a, b);
 }
 
-export function sortItemsByRack(items, rackGetter = item => item.location || item.rack) {
+export function sortItemsByRack(items, rackGetter = (item) => item.location || item.rack) {
   return [...items].sort((itemA, itemB) => {
     const rackA = rackGetter(itemA);
     const rackB = rackGetter(itemB);
     const rackDiff = naturalCompare(rackA, rackB);
     if (rackDiff !== 0) return rackDiff;
-    // Secondary sort by name
     const nameA = itemA.name || itemA.rawDescription || '';
     const nameB = itemB.name || itemB.rawDescription || '';
-    return nameA.localeCompare(nameB);
+    return TEXT_COLLATOR.compare(nameA, nameB);
   });
 }
