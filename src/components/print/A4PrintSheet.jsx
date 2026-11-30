@@ -23,8 +23,9 @@ export default function A4PrintSheet({
   const printContainerRef = useRef(null);
   const sheetRefs = useRef({});
   const [selectedSupplierKey, setSelectedSupplierKey] = useState('ALL');
-  // 'separate' = every supplier starts on a fresh A4 page (default); 'compact' = group small suppliers without mid-list splits
-  const [layoutMode, setLayoutMode] = useState('separate');
+  // 'compact' = Pack No-Split continuous flow sorted largest-to-smallest (minimum pages, default)
+  // 'separate' = 1 Supplier per dedicated page
+  const [layoutMode, setLayoutMode] = useState('compact');
 
   // Cross-reference rack locations dynamically with persistent Medicine Records
   const getEffectiveRack = useCallback(
@@ -40,7 +41,7 @@ export default function A4PrintSheet({
     [rackAssignments]
   );
 
-  // Group inward items by canonical supplier and sort suppliers alphabetically
+  // Group inward items by canonical supplier and sort descending by number of medicines (highest first)
   const supplierGroups = useMemo(() => {
     const map = new Map();
 
@@ -85,7 +86,11 @@ export default function A4PrintSheet({
           totalPacks,
         };
       })
-      .sort((a, b) => (a.supplierName || '').localeCompare(b.supplierName || ''));
+      .sort(
+        (a, b) =>
+          b.items.length - a.items.length ||
+          (a.supplierName || '').localeCompare(b.supplierName || '')
+      );
   }, [dailyInwardItems, getEffectiveRack]);
 
   const displayedGroups = useMemo(() => {
@@ -122,15 +127,15 @@ export default function A4PrintSheet({
       </colgroup>
       <thead>
         <tr className="border-y-2 border-black bg-slate-100 text-black font-mono font-bold uppercase text-[9px] tracking-tight">
-          <th className="py-1.5 px-1 text-center">Chk</th>
-          <th className="py-1.5 px-1.5">Bill</th>
-          <th className="py-1.5 px-2">Medicine Description &amp; Packing</th>
-          <th className="py-1.5 px-1.5">Batch / Exp</th>
-          <th className="py-1.5 px-1 text-center">Qty</th>
-          <th className="py-1.5 px-1.5 text-right">MRP</th>
-          <th className="py-1.5 px-1 text-center">C.Stock</th>
-          <th className="py-1.5 px-1.5 text-center bg-slate-200 border-x border-black/25">Rack</th>
-          <th className="py-1.5 px-1.5">Notes</th>
+          <th className="py-1 px-1 text-center">Chk</th>
+          <th className="py-1 px-1.5">Bill</th>
+          <th className="py-1 px-2">Medicine Description &amp; Packing</th>
+          <th className="py-1 px-1.5">Batch / Exp</th>
+          <th className="py-1 px-1 text-center">Qty</th>
+          <th className="py-1 px-1.5 text-right">MRP</th>
+          <th className="py-1 px-1 text-center">C.Stock</th>
+          <th className="py-1 px-1.5 text-center bg-slate-200 border-x border-black/25">Rack</th>
+          <th className="py-1 px-1.5">Notes</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-300">
@@ -144,28 +149,28 @@ export default function A4PrintSheet({
 
           return (
             <tr key={it.id || iIdx} className="hover:bg-slate-50">
-              <td className="py-1.5 px-1 text-center align-middle">
+              <td className="print-table-cell py-1.5 px-1 text-center align-middle">
                 <div className="w-3.5 h-3.5 border-[1.5px] border-black rounded-xs mx-auto" />
               </td>
-              <td className="py-1.5 px-1.5 font-mono font-semibold text-black text-[9.5px] break-all align-middle">
+              <td className="print-table-cell py-1.5 px-1.5 font-mono font-semibold text-black text-[9.5px] break-all align-middle">
                 {it.billNo || '-'}
               </td>
-              <td className="py-1.5 px-2 font-bold text-black text-[10.5px] leading-snug break-words align-middle">
+              <td className="print-table-cell py-1.5 px-2 font-bold text-black text-[10.5px] leading-snug break-words align-middle">
                 {it.rawDescription}
               </td>
-              <td className="py-1.5 px-1.5 font-mono font-medium text-[9.5px] text-black break-words align-middle">
+              <td className="print-table-cell py-1.5 px-1.5 font-mono font-medium text-[9.5px] text-black break-words align-middle">
                 {it.batch} {it.expiry ? `(${it.expiry})` : ''}
               </td>
-              <td className="py-1.5 px-1 text-center font-mono font-extrabold text-black text-[11px] align-middle">
+              <td className="print-table-cell py-1.5 px-1 text-center font-mono font-extrabold text-black text-[11px] align-middle">
                 {it.quantity}
               </td>
-              <td className="py-1.5 px-1.5 text-right font-mono font-semibold text-black text-[10px] align-middle">
+              <td className="print-table-cell py-1.5 px-1.5 text-right font-mono font-semibold text-black text-[10px] align-middle">
                 ₹{it.mrp ? it.mrp.toFixed(2) : '-'}
               </td>
-              <td className="py-1.5 px-1 text-center font-mono font-semibold text-black text-[10px] align-middle">
+              <td className="print-table-cell py-1.5 px-1 text-center font-mono font-semibold text-black text-[10px] align-middle">
                 {it.closingStock != null ? it.closingStock : '-'}
               </td>
-              <td className="py-1.5 px-1.5 text-center border-x border-slate-200 bg-slate-50/70 align-middle">
+              <td className="print-table-cell py-1.5 px-1.5 text-center border-x border-slate-200 bg-slate-50/70 align-middle">
                 {isRackAssigned ? (
                   <span className="font-mono font-black text-[11px] text-black">
                     {it.rackLocation}
@@ -174,7 +179,7 @@ export default function A4PrintSheet({
                   ''
                 )}
               </td>
-              <td className="py-1.5 px-1.5 text-[9.5px] font-semibold text-black break-words align-middle">
+              <td className="print-table-cell py-1.5 px-1.5 text-[9.5px] font-semibold text-black break-words align-middle">
                 {displayNotes}
               </td>
             </tr>
@@ -185,7 +190,7 @@ export default function A4PrintSheet({
   );
 
   const renderLetterhead = (itemCount, packCount, sheetLabel, subtitleTag) => (
-    <div className="print-letterhead border-b-2 border-black pb-3 mb-3">
+    <div className="print-letterhead border-b-2 border-black pb-2.5 mb-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-black tracking-tight text-black font-heading leading-none">
@@ -214,10 +219,10 @@ export default function A4PrintSheet({
   );
 
   const renderSupplierBanner = (group) => (
-    <div className="print-supplier-banner border-y-2 border-black bg-slate-100 px-3 py-2 mb-2">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+    <div className="print-supplier-banner border-y-2 border-black bg-slate-100 px-2.5 py-1.5 mb-1.5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
         <div className="flex items-center gap-2 min-w-0">
-          <Buildings size={15} weight="bold" className="text-black shrink-0" />
+          <Buildings size={14} weight="bold" className="text-black shrink-0" />
           <h3 className="text-xs font-black text-black tracking-tight uppercase break-words">
             {group.supplierName}
           </h3>
@@ -238,14 +243,11 @@ export default function A4PrintSheet({
           </span>
         </div>
       </div>
-      <p className="text-[9.5px] font-semibold text-black/80 mt-1">
-        Walk racks in natural sequence. Tick checkbox as each carton is placed into its designated shelf rack.
-      </p>
     </div>
   );
 
   const renderSheetFooter = (sheetInfo) => (
-    <div className="print-sheet-footer mt-5 pt-3 border-t-2 border-black flex flex-wrap items-end justify-between gap-4 text-xs">
+    <div className="print-sheet-footer mt-4 pt-3 border-t-2 border-black flex flex-wrap items-end justify-between gap-4 text-xs">
       <div>
         <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-black">
           <ShieldCheck size={13} weight="fill" className="text-black" />
@@ -266,7 +268,7 @@ export default function A4PrintSheet({
   );
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="print-root-stack flex flex-col gap-5">
       {/* On-Screen Print Control Bar (Hidden during actual print) */}
       <div className="no-print bg-white p-5 rounded-2xl border border-slate-200 shadow-card space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -276,11 +278,11 @@ export default function A4PrintSheet({
                 Print Sheet Studio
               </h2>
               <span className="text-[11px] font-mono font-semibold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
-                A4 Portrait · {displayedGroups.length} {displayedGroups.length === 1 ? 'Worksheet' : 'Worksheets'}
+                A4 Portrait · {displayedGroups.length} {displayedGroups.length === 1 ? 'Supplier' : 'Suppliers'} · {displayedItemCount} Items
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Each distributor sheet starts on a fresh A4 page with full medicine visibility for clear staff distribution.
+              Suppliers are ordered by highest medicine count first and flow continuously to minimize paper usage.
             </p>
           </div>
 
@@ -288,18 +290,6 @@ export default function A4PrintSheet({
             {/* Page Separation Mode Selector */}
             {selectedSupplierKey === 'ALL' && supplierGroups.length > 1 && (
               <div className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setLayoutMode('separate')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    layoutMode === 'separate'
-                      ? 'bg-white text-forest-900 shadow-xs border border-slate-200/80'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <FileText size={14} weight="bold" />
-                  <span>1 Supplier / Page</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => setLayoutMode('compact')}
@@ -311,6 +301,18 @@ export default function A4PrintSheet({
                 >
                   <Stack size={14} weight="bold" />
                   <span>Pack No-Split</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode('separate')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    layoutMode === 'separate'
+                      ? 'bg-white text-forest-900 shadow-xs border border-slate-200/80'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <FileText size={14} weight="bold" />
+                  <span>1 Supplier / Page</span>
                 </button>
               </div>
             )}
@@ -345,18 +347,20 @@ export default function A4PrintSheet({
               <Printer size={17} weight="bold" />
               <span>
                 {selectedSupplierKey === 'ALL'
-                  ? `Print All ${displayedGroups.length} Sheets (Ctrl+P)`
+                  ? layoutMode === 'compact'
+                    ? 'Print Continuous List (Ctrl+P)'
+                    : `Print All ${displayedGroups.length} Sheets (Ctrl+P)`
                   : 'Print Selected Supplier (Ctrl+P)'}
               </span>
             </button>
           </div>
         </div>
 
-        {/* Quick Supplier Sheet Navigator (when All Suppliers in 1-per-page mode) */}
-        {selectedSupplierKey === 'ALL' && layoutMode === 'separate' && displayedGroups.length > 1 && (
+        {/* Quick Supplier Navigator Strip */}
+        {selectedSupplierKey === 'ALL' && displayedGroups.length > 1 && (
           <div className="pt-3 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto pb-1">
             <span className="text-[11px] font-mono font-semibold text-slate-500 uppercase tracking-wider shrink-0 mr-1">
-              Jump to Sheet:
+              Jump to Supplier:
             </span>
             {displayedGroups.map((g, idx) => (
               <button
@@ -367,7 +371,7 @@ export default function A4PrintSheet({
               >
                 <span className="font-mono font-bold text-emerald-700 mr-1">{idx + 1}.</span>
                 <span>{g.supplierName.split(',')[0].slice(0, 22)}</span>
-                <span className="font-mono text-slate-400 ml-1">({g.items.length})</span>
+                <span className="font-mono text-slate-500 ml-1">({g.items.length})</span>
               </button>
             ))}
           </div>
@@ -383,15 +387,51 @@ export default function A4PrintSheet({
           <div className="supplier-sheet bg-white rounded-xl border border-slate-200 shadow-sheet p-12 max-w-[210mm] mx-auto text-center text-slate-600">
             <p className="text-sm font-bold text-slate-800">No inward purchase data ready to print.</p>
             <p className="text-xs text-slate-500 mt-1">
-              Upload today&apos;s daily folder on the Dashboard to generate supplier-partitioned A4 worksheets.
+              Upload today&apos;s daily folder on the Dashboard to generate A4 shelf placement sheets.
             </p>
           </div>
-        ) : layoutMode === 'separate' || selectedSupplierKey !== 'ALL' ? (
-          /* Mode A (Default): Every supplier begins on its own dedicated A4 page */
-          <div className="space-y-6">
+        ) : layoutMode === 'compact' || selectedSupplierKey !== 'ALL' ? (
+          /* Default Mode ('Pack No-Split'): Continuous minimum-page flow, sorted largest supplier -> smallest */
+          <div className="supplier-sheet bg-white rounded-xl border border-slate-300 shadow-sheet p-5 sm:p-7 md:p-8 max-w-[210mm] mx-auto text-black">
+            {renderLetterhead(
+              displayedItemCount,
+              displayedInwardQty,
+              selectedSupplierKey === 'ALL'
+                ? `${displayedGroups.length} SUPPLIERS`
+                : displayedGroups[0]?.supplierName,
+              selectedSupplierKey === 'ALL'
+                ? 'Sorted Largest-to-Smallest · Continuous Flow'
+                : 'Single Distributor Worksheet'
+            )}
+
+            <div className="print-suppliers-flow space-y-4">
+              {displayedGroups.map((group, sIdx) => {
+                // Only keep tiny (<= 5 item) suppliers after index 0 unbroken; larger suppliers flow cleanly right below without blank gaps
+                const isSmallBlock = sIdx > 0 && group.items.length <= 5;
+                return (
+                  <div
+                    key={group.supplierKey || sIdx}
+                    ref={(el) => {
+                      sheetRefs.current[group.supplierKey] = el;
+                    }}
+                    className={isSmallBlock ? 'supplier-compact-block' : 'supplier-flow-block'}
+                  >
+                    {renderSupplierBanner(group)}
+                    {renderSupplierTable(group)}
+                  </div>
+                );
+              })}
+            </div>
+
+            {renderSheetFooter(
+              `${displayedGroups.length} ${displayedGroups.length === 1 ? 'Distributor' : 'Distributors'} · ${displayedItemCount} Medicines · Continuous Minimum-Page Report`
+            )}
+          </div>
+        ) : (
+          /* Optional Mode ('1 Supplier / Page'): Each supplier starts on a dedicated new page */
+          <div className="print-suppliers-flow space-y-6">
             {displayedGroups.map((group, sIdx) => (
               <React.Fragment key={group.supplierKey || sIdx}>
-                {/* Visual Page Break Indicator on Screen */}
                 {sIdx > 0 && (
                   <div className="no-print flex items-center gap-3 max-w-[210mm] mx-auto px-2">
                     <div className="flex-1 border-t border-dashed border-slate-400" />
@@ -424,39 +464,6 @@ export default function A4PrintSheet({
                 </div>
               </React.Fragment>
             ))}
-          </div>
-        ) : (
-          /* Mode B (Optional Pack No-Split): Small suppliers grouped cleanly; no supplier ever split mid-list */
-          <div className="supplier-sheet bg-white rounded-xl border border-slate-300 shadow-sheet p-5 sm:p-7 md:p-8 max-w-[210mm] mx-auto text-black">
-            {renderLetterhead(
-              displayedItemCount,
-              displayedInwardQty,
-              `${displayedGroups.length} SUPPLIERS`,
-              'Grouped No-Split Layout'
-            )}
-
-            <div className="space-y-6">
-              {displayedGroups.map((group, sIdx) => {
-                const isLargeSupplier = group.items.length > 22;
-                return (
-                  <div
-                    key={group.supplierKey || sIdx}
-                    className={
-                      isLargeSupplier
-                        ? 'supplier-compact-block-large pt-2'
-                        : 'supplier-compact-block pt-2'
-                    }
-                  >
-                    {renderSupplierBanner(group)}
-                    {renderSupplierTable(group)}
-                  </div>
-                );
-              })}
-            </div>
-
-            {renderSheetFooter(
-              `${displayedGroups.length} Distributors · ${displayedItemCount} Items · Grouped No-Split Report`
-            )}
           </div>
         )}
       </div>

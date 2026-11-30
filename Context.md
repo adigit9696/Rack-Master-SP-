@@ -73,7 +73,7 @@ flowchart TD
 2. **Daily Folder Ingestion:** Staff drag a single daily folder (or pick the two files manually) into `DailyDropzone`. `folderScanner.js` locates both the supply invoice PDF and closing stock Excel file.
 3. **Reconciliation & Dashboard Overview:** `DailySummary` shows total inward items, verified locations, fuzzy items (`To Check`), unmatched items (`No Match`), and shelf readiness percentage. `SupplierBreakdown` lists every distributor with per-supplier located ratios, bill counts, item counts, MRP totals, and an expandable inline medicines table with live rack editing.
 4. **Catalog & Discrepancy Triage (`Medicine Records`):** Staff search globally (`/` or `Ctrl+K`), filter (`All Master`, `Today's Inward`, `To Check`, `No Match`), sort (`Code` or `Aisle Rack`), unlock **Edit Rack Mode** with the 4-digit PIN (`2002` default), assign racks via keyboard-navigable autocomplete (`RackEditCell`), add missing SKUs (`AddMedicineModal`), or inspect rack change history (`AuditHistoryModal`).
-5. **Per-Supplier A4 Printing (`Print Sheet`):** Staff select `All Suppliers` or a single distributor. In the default **1 Supplier / Page** mode, each supplier renders as a separate A4 worksheet with its own pharmacy letterhead, date, sheet counter, supplier banner, complete non-clipped table, and pharmacist signature footer—and begins on a new page in both Print List and Print Preview (`Ctrl+P`).
+5. **Per-Supplier A4 Printing (`Print Sheet`):** Staff select `All Suppliers` (sorted descending by medicine count — highest first) or a single distributor. In the default **Pack No-Split** mode, suppliers flow continuously from Page 1 right beneath the letterhead using the minimum number of A4 pages without unnecessary blank space, while keeping small suppliers (`<= 5` items) unbroken. An optional **1 Supplier / Page** mode is available when separate staff handouts are needed.
 6. **Settings & Recovery:** Staff can re-import `LOCATION Master-List.xlsx`, edit store letterhead details and Admin PIN, export/restore full JSON snapshots, or clear the daily inward cache.
 
 ---
@@ -83,7 +83,7 @@ flowchart TD
 ### 4.1 Technology Stack
 * **Front-End Framework:** React 18.3 + Vite 6.x (`build.target: ['es2020', 'chrome90']`, `cssTarget: 'chrome90'`).
 * **Styling Engine:** Tailwind CSS v3.4 (`postcss` + `autoprefixer`) emitting 100% standard sRGB `#hex` and `rgb()`/`rgba()` CSS — zero `oklch()`, `oklab()`, or `color-mix()`, guaranteeing full rendering on **Windows 7 Chrome 109 / Edge 109**.
-* **Self-Hosted Offline Typography:** `@fontsource/outfit`, `@fontsource/plus-jakarta-sans`, and `@fontsource/jetbrains-mono` (Latin subsets bundled as local `.woff2`/`.woff` assets in `dist/assets/`).
+* **Self-Hosted Offline Typography:** `@fontsource/outfit`, `@fontsource/plus-jakarta-sans` (`latin` + `latin-ext` including `U+20B9` Rupee `₹`), and `@fontsource/jetbrains-mono` (bundled as local `.woff2`/`.woff` assets in `dist/assets/`).
 * **Icons & Motion:** `@phosphor-icons/react` (`^2.1.7`) and `motion` (`^12.4.7`) with `prefers-reduced-motion` support.
 * **Offline Storage Layer:** IndexedDB (`RackMasterDB` v1) via `idb` (`^8.0.2`).
 * **File Parsers:** SheetJS (`xlsx` `^0.18.5`) and Mozilla PDF.js (`pdfjs-dist/legacy/build/pdf.mjs` `^4.10.38`, including built-in `Promise.withResolvers` legacy polyfill).
@@ -159,12 +159,12 @@ SP - Rack Master-v3/
 5. **Tier 5 (Unmatched Fallback — confidence `0.00`):** Flags item as `unmatched` (`NO MATCH`) and populates `"Please check"` note for manual staff rack assignment.
 
 ### 5.2 Print Sheet Studio & `@media print` Pagination (`A4PrintSheet.jsx`)
-* **Default Mode (`1 Supplier / Page`):**
-  * Each distributor renders inside a self-contained `.supplier-sheet` A4 worksheet card containing its own Pharmacy Letterhead, Sheet counter (`SHEET X/Y`), supplier metadata banner (bills, items, MRP total), proportional `table-fixed` table (`Chk`, `Bill`, `Medicine Description & Packing`, `Batch / Exp`, `Qty`, `MRP`, `C.Stock`, `Rack`, `Notes`) with `break-words` wrapping and no `overflow-x-auto` clipping, and a Pharmacist Sign-Off footer.
-  * Every subsequent `.supplier-sheet` includes `.supplier-sheet-break` (`page-break-before: always !important; break-before: page !important;`), ensuring each supplier starts on a fresh A4 page in both on-screen Print List and Print Preview (`Ctrl+P`).
-  * Multi-page suppliers automatically repeat `<thead>` across page breaks (`display: table-header-group`) and keep individual medicine rows intact (`break-inside: avoid`).
-* **Optional Mode (`Pack No-Split`):**
-  * Groups smaller suppliers together onto shared A4 sheets with `.supplier-compact-block { break-inside: avoid; }` so no distributor list is cut off mid-way across a page break.
+* **Default Mode (`Pack No-Split` — Continuous Minimum-Page Flow):**
+  * Suppliers are sorted descending by medicine count (highest item count first, alphabetical tie-break) and flow continuously right below the letterhead starting on Page 1 with zero blank page gaps.
+  * Suppliers with `> 5` items (and the first supplier) use `.supplier-flow-block` (`break-inside: auto`) with `thead { display: table-header-group; }`, `print-supplier-banner { break-after: avoid; }`, and `tr { break-inside: avoid; }`. Tiny suppliers (`<= 5` items after index 0) use `.supplier-compact-block` (`break-inside: avoid`) to stay intact without wasting paper.
+  * Full-visibility `table-fixed` table (`Chk`, `Bill`, `Medicine Description & Packing`, `Batch / Exp`, `Qty`, `MRP`, `C.Stock`, `Rack`, `Notes`) with `break-words` wrapping and no `overflow-x-auto` clipping.
+* **Optional Mode (`1 Supplier / Page`):**
+  * Each distributor renders inside its own `.supplier-sheet` with `.supplier-sheet-break` (`page-break-before: always; break-before: page;`), its own letterhead, and a Pharmacist Sign-Off footer.
 
 ---
 

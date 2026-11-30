@@ -418,20 +418,20 @@ This view fulfills the dual requirement: staff can browse the **entire 5,148+ Ma
 
 ---
 
-### 4.4 Module 3: Print Sheet (Per-Supplier A4 Shelving Worksheets)
+### 4.4 Module 3: Print Sheet (Continuous & Per-Supplier A4 Shelving Worksheets)
 
-The **Print Sheet** is specifically tailored for dispensary staff walking through pharmacy aisles to stock cartons into physical shelf boxes, with clean per-supplier page separation for distributing individual worksheets to staff members.
+The **Print Sheet** is tailored for dispensary staff walking through pharmacy aisles to stock cartons into physical shelf boxes, sorted from the largest supplier down to the smallest.
 
 #### Key Formatting Requirements:
-1. **Separate Page per Supplier (Default Mode):**
-   * When **All Suppliers** is selected, each distributor renders as an independent `.supplier-sheet` A4 card on screen (with visual `New Page · Sheet X of Y` dividers and a quick supplier jump strip) and forces `.supplier-sheet-break` (`page-break-before: always; break-before: page;`) in `@media print` / Print Preview (`Ctrl+P`).
-   * An optional **Pack No-Split** toggle groups smaller suppliers onto shared A4 sheets with `break-inside: avoid` so no supplier list is cut mid-way.
-2. **Per-Sheet Letterhead & Supplier Banner:** Each supplier worksheet displays the Pharmacy Letterhead, Report Date, Sheet Index (`SHEET X/Y`), distributor name, bill numbers, item count, pack count, and bill MRP total.
-3. **Full-Visibility Table (`table-fixed`):** Uses proportional percentage column widths summing to `100%` without `overflow-x-auto` clipping, ensuring every medicine description, batch/expiry, quantity, MRP, closing stock, rack location, and staff note is 100% visible across screen and A4 printouts.
-4. **A4 Pagination & Row Integrity:**
-   * Uses CSS `@page { size: A4 portrait; margin: 8mm 8mm 10mm 8mm; }` and unfolds `.app-shell` / `.app-main` overflow containers so Chrome 109+ prints all pages without clipping.
-   * Large suppliers automatically repeat table `<thead>` on continuation pages and apply `break-inside: avoid` on `<tr>` rows.
-5. **Per-Sheet Footer:** Displays `"Powered by Oasis Medteck"` alongside `"Checked & Shelved By / Pharmacist Signature"` on each supplier worksheet.
+1. **Pack No-Split — Continuous Minimum-Page Flow (Default Mode):**
+   * When **All Suppliers** is selected, suppliers are sorted **descending by medicine count** (largest distributor first, 1-item distributors last).
+   * The first supplier begins immediately beneath the letterhead on Page 1 (`break-inside: auto`, zero blank Page 1), and suppliers flow continuously across pages using the minimum number of sheets.
+   * Tiny suppliers (`<= 5` items after index 0) keep `break-inside: avoid` so short lists stay intact without wasting paper; larger suppliers repeat `<thead>` across pages with `break-after: avoid` on banners and `break-inside: avoid` on `<tr>` rows.
+2. **Optional `1 Supplier / Page` Mode:**
+   * Renders each supplier inside a self-contained `.supplier-sheet` with its own letterhead, sign-off footer, and `.supplier-sheet-break` (`break-before: page`) for separate staff handouts.
+3. **Full-Visibility Table (`table-fixed`) & Bundled `₹` Glyph:** Uses proportional percentage column widths summing to `100%` without `overflow-x-auto` clipping, and falls back to bundled `Plus Jakarta Sans` (`latin-ext`) so `₹` (`U+20B9`) renders properly on Windows 7 PCs.
+4. **A4 Pagination & Print Unfolding:**
+   * Uses CSS `@page { size: A4 portrait; margin: 7mm 7mm 9mm 7mm; }` and resets `.app-shell`, `.app-main`, and `.print-root-stack` to `display: block !important; overflow: visible !important;` so Chrome 109 prints every page and every medicine without clipping.
 
 ---
 

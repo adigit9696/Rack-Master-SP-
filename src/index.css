@@ -4,9 +4,9 @@
 
 @layer base {
   :root {
-    --font-heading: 'Outfit', system-ui, -apple-system, sans-serif;
+    --font-heading: 'Outfit', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+    --font-mono: 'JetBrains Mono', 'Plus Jakarta Sans', ui-monospace, Consolas, monospace;
 
     /* Clinical Forest Emerald Tokens (100% sRGB Hex for Windows 7 Chrome 109+) */
     --brand-dark: #041410;
@@ -67,11 +67,11 @@
   }
 }
 
-/* Professional A4 Print Stylesheet (Per-Supplier Pagination + Chrome 109 Compatible) */
+/* Professional A4 Print Stylesheet (Continuous Minimum-Page Flow + Chrome 109 Safe) */
 @media print {
   @page {
     size: A4 portrait;
-    margin: 8mm 8mm 10mm 8mm;
+    margin: 7mm 7mm 9mm 7mm;
   }
 
   html,
@@ -80,7 +80,9 @@
   .app-shell,
   .app-workspace,
   .app-main,
-  .print-outer-wrap {
+  .print-outer-wrap,
+  .print-root-stack,
+  .print-suppliers-flow {
     height: auto !important;
     min-height: auto !important;
     max-height: none !important;
@@ -127,47 +129,80 @@
     box-shadow: none !important;
     background: #ffffff !important;
     color: #000000 !important;
+    display: block !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 
-  /* Force each supplier sheet to begin on a fresh physical A4 page */
+  /* Optional 1-supplier-per-page mode break */
   .supplier-sheet-break {
     page-break-before: always !important;
     break-before: page !important;
   }
 
-  /* Keep small compact supplier blocks intact so no list is cut off mid-way */
-  .supplier-compact-block {
-    page-break-inside: avoid !important;
-    break-inside: avoid !important;
-  }
-
-  .supplier-compact-block-large {
-    page-break-before: always !important;
-    break-before: page !important;
+  /* Continuous flow block for medium/large suppliers (starts right on Page 1 with zero blank space) */
+  .supplier-flow-block {
+    display: block !important;
+    margin-top: 0 !important;
+    margin-bottom: 10px !important;
+    page-break-before: auto !important;
+    break-before: auto !important;
     page-break-inside: auto !important;
     break-inside: auto !important;
   }
 
-  .print-letterhead,
-  .print-supplier-banner,
-  .print-sheet-footer {
+  /* Keep tiny (<= 5 item) supplier blocks intact on one page without wasting space */
+  .supplier-compact-block {
+    display: block !important;
+    margin-top: 0 !important;
+    margin-bottom: 10px !important;
+    page-break-before: auto !important;
+    break-before: auto !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
 
-  .print-supplier-banner {
+  .print-letterhead {
+    padding-bottom: 6px !important;
+    margin-bottom: 8px !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
     page-break-after: avoid !important;
     break-after: avoid !important;
+  }
+
+  .print-supplier-banner {
+    padding: 4px 8px !important;
+    margin-bottom: 4px !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  .print-sheet-footer {
+    margin-top: 10px !important;
+    padding-top: 6px !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .print-table-cell {
+    padding-top: 3px !important;
+    padding-bottom: 3px !important;
   }
 
   .overflow-x-auto,
   .overflow-y-auto {
     overflow: visible !important;
     max-height: none !important;
+  }
+
+  table {
+    page-break-inside: auto !important;
+    break-inside: auto !important;
   }
 
   tr {

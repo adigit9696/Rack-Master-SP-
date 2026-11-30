@@ -4,9 +4,10 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        heading: ['"Outfit"', 'system-ui', '-apple-system', 'sans-serif'],
+        heading: ['"Outfit"', '"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
         sans: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Consolas', 'monospace'],
+        // Plus Jakarta Sans fallback provides bundled U+20B9 (₹) glyph on Windows 7 PCs
+        mono: ['"JetBrains Mono"', '"Plus Jakarta Sans"', 'ui-monospace', 'SFMono-Regular', 'Consolas', 'monospace'],
       },
       colors: {
         forest: {
