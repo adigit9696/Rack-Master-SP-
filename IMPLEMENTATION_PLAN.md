@@ -94,7 +94,8 @@ SP - Rack Master-v3/
 │   │   ├── parsers/
 │   │   │   ├── excelMasterParser.js # LOCATION Master-List.xlsx parser
 │   │   │   ├── excelStockParser.js  # CURENT STOCK.XLS parser & ratio decoder
-│   │   │   ├── pdfPurchaseParser.js # PURCHASE BY SUPPLER.pdf parser (pdfjs-dist legacy)
+│   │   │   ├── pdfPurchaseCore.js   # Universal Marg ERP PDF parser core (bill/TAX/EXP/batch)
+│   │   │   ├── pdfPurchaseParser.js # Browser PDF.js worker loader & wrapper
 │   │   │   └── folderScanner.js     # Detects PDF + Excel from dropped folder
 │   │   ├── matching/
 │   │   │   ├── normalizer.js        # String sanitization & dosage-pack stripping
@@ -189,21 +190,21 @@ erDiagram
 | `Company` (Col 3) | `company` | `string` | Optional; manufacturer name. | `"FDC LTD."` |
 | `Rack No.` (Col 4) | `initialRack` | `string` | Optional; alphanumeric shelf coordinate, box code, or Hindi zone. | `"A18"`, `"BOX 2"`, `"INJ-01"` |
 
-#### Specification B: Daily Purchase Details (`PURCHASE BY SUPPLER.pdf`)
+#### Specification B: Daily Purchase Details (`PURCHASE BY SUPPLER.pdf` / `REPORT (1).pdf`)
 * **Header Indicator**: `SUPPLIER/ITEM WISE PURCHASE STATEMENT AS ON DD/MM/YYYY`.
-* **Grouping**: Grouped by distributor header (e.g., `AGARAWAL TRADING CORPORATION PRAYAGRAJ`).
-* **Line Format**: Starts with bill voucher number (`[A-Z0-9]{6,8}` or `[A-Z]-[0-9]{5}`), followed by item name, pack, batch, expiry, tax, qty, rate, discount, net rate, loos, MRP, amount.
+* **Grouping**: Grouped by distributor header (e.g., `AGARAWAL TRADING CORPORATION PRAYAGRAJ`, `KUMAR SONS ALLAHABAD`).
+* **Line Format**: Starts with bill voucher number (letters, digits, and punctuation such as `*`, `/`, `-`, `.`, including merged 8-character tokens like `27*09222PUNARNAVASAVA` or `TE014115RANOXIR`), followed by item name, pack, optional batch, optional expiry, tax, qty, optional free qty, rate, discount, amount, net rate, loos, MRP, amount.
 
 | Extracted Field | Property Name | Data Type | Extraction & Parsing Logic | Sample Value |
 | :--- | :--- | :--- | :--- | :--- |
-| Supplier Name | `supplierName` | `string` | Extracted from group header preceding bill lines; filters out page footers (`-- X of Y --`) and `Continued..`. | `"AGARAWAL TRADING CORPORATION PRAYAGRAJ"` |
-| Bill Number | `billNo` | `string` | Regex token `^([A-Z0-9]{6,10}|[A-Z]-[0-9]{5})` at beginning of line. | `"A021066"`, `"T009182"` |
-| Item Name & Pack | `rawDescription` | `string` | Text token sequence between bill number and batch code. | `"SKINTEL GEL 1*20GM"`, `"ZIMIG 250 MG TAB 1*7TAB"` |
-| Batch Code | `batch` | `string` | Alphanumeric token immediately preceding expiry date. | `"BSG2503"`, `"SIH1015A"` |
-| Expiry Date | `expiry` | `string` | Matches regex `\b\d{1,2}\/\d{2,4}\b`. | `"11/27"`, `"2/28"` |
-| Inward Quantity | `quantity` | `number` | Numeric token representing physical packs delivered. | `1`, `2`, `3` |
-| Unit M.R.P. | `mrp` | `number` | Second-to-last numeric float on item row. | `366.50`, `424.11` |
-| Total Bill Amount | `totalAmount` | `number` | Last numeric float on item row (`quantity * mrp`). | `366.50`, `848.22` |
+| Supplier Name | `supplierName` | `string` | Extracted from group header preceding bill lines; filters out page footers (`-- X of Y --`), `Continued..`, and `^(TOTAL|GRAND TOTAL)\b`. | `"AGRAWAL TRADING CORPORATION PRAYAGRAJ"`, `"KUMAR SONS ALLAHABAD"` |
+| Bill Number | `billNo` | `string` | Column-X-aware + `BILL_MERGED_RE` extraction supporting `*`, `/`, `-`, `.` and merged 8-char tokens. | `"A021066"`, `"27*09222"`, `"TE014115"` |
+| Item Name & Pack | `rawDescription` | `string` | Text between bill number and batch/TAX; splits merged `PACKING+BATCH` (e.g., `1*100TAB832`). | `"SKINTEL GEL 1*20GM"`, `"G 32 TAB (100 TAB) 1*100TAB"` |
+| Batch Code | `batch` | `string` | Extracted cleanly even when `EXP.` is missing or merged (`1F00101112/27`, `1*100TAB832`). | `"BSG2503"`, `"832"`, `"KU0001"` |
+| Expiry Date | `expiry` | `string` | Month/year tail match (`(0?[1-9]|1[0-2])/(2[4-9]|3\d)`); optional without leaking `TAX` into description. | `"11/27"`, `"5/36"`, `""` |
+| Inward Quantity | `quantity` | `number` | TAX-anchored `QTY.` extraction (handles optional `FREE` qty column). | `1`, `2`, `5` |
+| Unit M.R.P. | `mrp` | `number` | Second-to-last numeric float on item row. | `366.50`, `215.00` |
+| Total Bill Amount | `totalAmount` | `number` | Last numeric float on item row (`quantity * mrp`). | `366.50`, `215.00` |
 
 #### Specification C: Daily Closing Stock (`CURRENT STOCK.XLS`)
 * **Sheet Name**: `MARG ERP AI+ Excel Report`.

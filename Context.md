@@ -128,7 +128,8 @@ SP - Rack Master-v3/
 │   │   │   ├── excelMasterParser.js     # LOCATION Master-List.xlsx parser
 │   │   │   ├── excelStockParser.js      # CURENT STOCK.XLS parser & ratio decoder
 │   │   │   ├── folderScanner.js         # Recursive folder & file scanner
-│   │   │   └── pdfPurchaseParser.js     # PURCHASE BY SUPPLER.pdf parser & supplier consolidator
+│   │   │   ├── pdfPurchaseCore.js       # Universal Marg ERP PDF parser core (bill/TAX/EXP/batch)
+│   │   │   └── pdfPurchaseParser.js     # Browser PDF.js worker loader & wrapper
 │   │   └── storage/
 │   │       ├── catalogRepository.js     # IndexedDB master_catalog CRUD
 │   │       ├── dailyRepository.js       # IndexedDB daily_imports & app_settings CRUD
@@ -151,7 +152,11 @@ SP - Rack Master-v3/
 
 ## 5. Core Feature & Logic Specifications
 
-### 5.1 5-Tier Matching Pipeline (`multiTierMatcher.js`)
+### 5.1 Marg ERP PDF Extraction & 5-Tier Matching Pipeline (`pdfPurchaseCore.js`, `multiTierMatcher.js`)
+* **Universal Bill & Field Parsing (`pdfPurchaseCore.js`):**
+  * Dynamically detects the `ITEM` column X-coordinate boundary and splits both standalone bills (`A025997`, `27*09222`) and 8-character fixed-width merged tokens (`27*09222PUNARNAVASAVA`, `TE014115RANOXIR`, `MH026358DALSTEP`), including punctuation (`*`, `/`, `-`, `.`).
+  * Uses right-to-left `TAX`-anchored parsing (`0.00`–`40.00`) to isolate `QTY.` and optional `FREE` quantities, cleanly handles rows with missing `EXP.` or missing `BATCH`, and splits merged `PACKING+BATCH` (`1*100TAB832`) and `BATCH+EXP` (`1F00101112/27`) tokens without polluting `rawDescription`.
+* **5-Tier Matching Pipeline (`multiTierMatcher.js`):**
 1. **Tier 1 (Exact Match — confidence `1.00`):** Normalized raw PDF description matches normalized master `name`.
 2. **Tier 2 (Composite Stock Match — confidence `0.95`):** Matches against composite `DESCRIPTION + PACKING` from `CURENT STOCK.XLS` and resolves into master catalog.
 3. **Tier 3 (Pack-Stripped Match — confidence `0.85`):** Strips dosage forms (`TAB`, `CAP`, `SYP`, `INJ`, etc.) and pack multipliers (`1*10TAB`, `100ML`) before lookup.
