@@ -26,13 +26,13 @@ export async function parseMasterExcel(fileOrBuffer) {
     throw new Error('Master Excel sheet is empty');
   }
 
-  // Discover header row by searching for "Code" and "Product Name"
+  // Discover header row by searching for "Product Name" (with optional "Code" / "Company" / "Rack No.")
   let headerIndex = -1;
-  let codeCol = 0;
-  let nameCol = 1;
-  let unitCol = 2;
-  let companyCol = 3;
-  let rackCol = 4;
+  let codeCol = -1;
+  let nameCol = -1;
+  let unitCol = -1;
+  let companyCol = -1;
+  let rackCol = -1;
 
   for (let i = 0; i < Math.min(10, rawRows.length); i++) {
     const row = rawRows[i];
@@ -41,27 +41,22 @@ export async function parseMasterExcel(fileOrBuffer) {
     const lower = row.map(cell => String(cell || '').trim().toLowerCase());
     const foundCode = lower.findIndex(c => c === 'code' || c.includes('code'));
     const foundName = lower.findIndex(c => c.includes('product name') || c.includes('item name') || c.includes('description'));
+    const foundCompany = lower.findIndex(c => c.includes('company') || c.includes('mfg'));
+    const foundRack = lower.findIndex(c => c.includes('rack') || c.includes('location'));
 
-    if (foundCode !== -1 && foundName !== -1) {
+    if (foundName !== -1 && (foundCode !== -1 || foundCompany !== -1 || foundRack !== -1)) {
       headerIndex = i;
       codeCol = foundCode;
       nameCol = foundName;
-
-      const foundUnit = lower.findIndex(c => c === 'unit' || c.includes('unit'));
-      if (foundUnit !== -1) unitCol = foundUnit;
-
-      const foundCompany = lower.findIndex(c => c.includes('company') || c.includes('mfg'));
-      if (foundCompany !== -1) companyCol = foundCompany;
-
-      const foundRack = lower.findIndex(c => c.includes('rack') || c.includes('location'));
-      if (foundRack !== -1) rackCol = foundRack;
-
+      unitCol = lower.findIndex(c => c === 'unit' || c.includes('unit'));
+      companyCol = foundCompany;
+      rackCol = foundRack;
       break;
     }
   }
 
   if (headerIndex === -1) {
-    throw new Error('Could not find catalog headers ("Code", "Product Name") in the uploaded master file.');
+    throw new Error('Could not find catalog headers ("Product Name", "Company", "Rack No.") in the uploaded master file.');
   }
 
   const items = [];

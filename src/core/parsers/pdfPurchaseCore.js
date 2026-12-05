@@ -12,9 +12,9 @@ const TRAILING_UNIT_SPLIT_RE =
 const EXPIRY_TAIL_RE =
   /^(.*?)((?:0?[1-9]|1[0-2])\/(?:2[4-9]|3\d|20[2-3]\d))$/;
 const BILL_MERGED_RE =
-  /^([A-Z]{0,4}\d[A-Z0-9*\/.-]{1,9}?\d)([A-Z(].*)$/i;
+  /^([*\/.-]?[A-Z]{0,4}\d[A-Z0-9*\/.-]{1,9}?\d)([A-Z(].*)$/i;
 const BILL_STANDALONE_RE =
-  /^[A-Z0-9*\/.-]{4,14}$/i;
+  /^[*\/.-]?[A-Z0-9*\/.-]{2,14}$/i;
 
 export function getCanonicalSupplierKey(rawName) {
   if (!rawName) return 'UNKNOWN SUPPLIER';
@@ -96,26 +96,35 @@ function extractBillAndRestTokens(lineItems, lineText, itemStartX) {
 
   // If the first PDF text item sits in the BILL column and has trailing text merged onto it
   const mergedMatch = firstRaw.match(BILL_MERGED_RE);
-  if (mergedMatch) {
+  if (mergedMatch && (mergedMatch[2].length >= 2 || firstRaw.length >= 9)) {
     return {
       billNo: mergedMatch[1].toUpperCase(),
       restTokens: [mergedMatch[2], ...restTokens],
     };
   }
 
-  // Standalone bill token (e.g., "A025997", "T008575", "27*09222", "T-009182")
+  // Standalone bill token (e.g., "A025997", "T008575", "27*09222", "-27/0199")
   const firstItem = lineItems && lineItems[0];
   const secondItem = lineItems && lineItems[1];
   const hasSeparateBillCol =
     firstItem &&
     secondItem &&
     firstItem.x < itemStartX &&
-    secondItem.x >= itemStartX - 4;
+    secondItem.x >= itemStartX - 4 &&
+    firstRaw.length <= 8;
 
   if (hasSeparateBillCol && firstItem.str.trim().split(/\s+/).length === 1) {
     return {
       billNo: firstRaw.toUpperCase(),
       restTokens,
+    };
+  }
+
+  // Fallback for 8-char fixed-width bill column touching a digit-led or symbol-led medicine name
+  if (firstRaw.length > 8 && /\d/.test(firstRaw.slice(0, 8))) {
+    return {
+      billNo: firstRaw.slice(0, 8).toUpperCase(),
+      restTokens: [firstRaw.slice(8), ...restTokens],
     };
   }
 
@@ -126,19 +135,37 @@ function extractBillAndRestTokens(lineItems, lineText, itemStartX) {
     };
   }
 
-  // Fallback for 8-char fixed-width bill column touching a digit-led medicine name
-  if (firstRaw.length > 8 && /\d/.test(firstRaw.slice(0, 8))) {
-    return {
-      billNo: firstRaw.slice(0, 8).toUpperCase(),
-      restTokens: [firstRaw.slice(8), ...restTokens],
-    };
-  }
-
   // Catch-all: never drop a valid amount-ending row due to unexpected bill punctuation
   return {
     billNo: firstRaw.toUpperCase(),
     restTokens,
   };
+}
+
+/**
+ * Re-splits a legacy cached row whose billNo had trailing medicine text merged onto it.
+ */
+export function splitMergedBillToken(billNo, rawDescription = '') {
+  const bill = String(billNo || '').trim();
+  const desc = String(rawDescription || '').trim();
+  if (!bill) return { billNo: bill, rawDescription: desc };
+
+  const mergedMatch = bill.match(BILL_MERGED_RE);
+  if (mergedMatch && (mergedMatch[2].length >= 2 || bill.length >= 9)) {
+    return {
+      billNo: mergedMatch[1].toUpperCase(),
+      rawDescription: `${mergedMatch[2]} ${desc}`.trim(),
+    };
+  }
+
+  if (bill.length > 8 && /\d/.test(bill.slice(0, 8))) {
+    return {
+      billNo: bill.slice(0, 8).toUpperCase(),
+      rawDescription: `${bill.slice(8)} ${desc}`.trim(),
+    };
+  }
+
+  return { billNo: bill, rawDescription: desc };
 }
 
 /**

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useMemo, useCallback } from 'react';
+import React, { useRef, useState, useMemo } from 'react';
 import {
   Printer,
   Buildings,
@@ -9,10 +9,12 @@ import {
 } from '@phosphor-icons/react';
 import { sortItemsByRack } from '../../core/matching/rackSorter.js';
 import { getCanonicalSupplierKey } from '../../core/parsers/pdfPurchaseParser.js';
+import { buildMasterIndex, resolvePrintItemWithCatalog } from '../../core/matching/multiTierMatcher.js';
 
 export default function A4PrintSheet({
   reportDate,
   dailyInwardItems = [],
+  masterMedicines = [],
   rackAssignments = new Map(),
   storeProfile = {
     name: 'SARITA PHARMACY',
@@ -27,29 +29,14 @@ export default function A4PrintSheet({
   // 'separate' = 1 Supplier per dedicated page
   const [layoutMode, setLayoutMode] = useState('compact');
 
-  // Cross-reference rack locations dynamically with persistent Medicine Records
-  const getEffectiveRack = useCallback(
-    (item) => {
-      if (rackAssignments) {
-        const codeKey = item.matchedMasterCode ? String(item.matchedMasterCode) : String(item.code || '');
-        if (codeKey && rackAssignments.has(codeKey)) return rackAssignments.get(codeKey);
-        if (rackAssignments.has(`NEW-${item.id}`)) return rackAssignments.get(`NEW-${item.id}`);
-        if (item.rawDescription && rackAssignments.has(item.rawDescription)) return rackAssignments.get(item.rawDescription);
-      }
-      return item.rackLocation || '';
-    },
-    [rackAssignments]
-  );
+  const masterIndex = useMemo(() => buildMasterIndex(masterMedicines), [masterMedicines]);
 
-  // Group inward items by canonical supplier and sort descending by number of medicines (highest first)
+  // Group inward items by canonical supplier, dynamically resolved against live Medicine Records & rack edits
   const supplierGroups = useMemo(() => {
     const map = new Map();
 
     for (const rawItem of dailyInwardItems) {
-      const item = {
-        ...rawItem,
-        rackLocation: getEffectiveRack(rawItem),
-      };
+      const item = resolvePrintItemWithCatalog(rawItem, masterIndex, rackAssignments);
 
       const rawName = rawItem.supplierKey || rawItem.supplierName || 'GENERAL INWARD';
       const canonicalKey = getCanonicalSupplierKey(rawName);
@@ -91,7 +78,7 @@ export default function A4PrintSheet({
           b.items.length - a.items.length ||
           (a.supplierName || '').localeCompare(b.supplierName || '')
       );
-  }, [dailyInwardItems, getEffectiveRack]);
+  }, [dailyInwardItems, masterIndex, rackAssignments]);
 
   const displayedGroups = useMemo(() => {
     if (selectedSupplierKey === 'ALL') return supplierGroups;
@@ -144,7 +131,7 @@ export default function A4PrintSheet({
             it.rackLocation &&
             it.rackLocation !== 'CHECK' &&
             it.rackLocation !== 'UNASSIGNED';
-          const isUnmatched = it.matchStatus === 'unmatched' || !it.matchedMasterCode;
+          const isUnmatched = !it.rackLocation && (it.matchStatus === 'unmatched' || !it.matchedMasterCode);
           const displayNotes = it.notes || (isUnmatched ? 'Please check' : '');
 
           return (
@@ -156,7 +143,7 @@ export default function A4PrintSheet({
                 {it.billNo || '-'}
               </td>
               <td className="print-table-cell py-1.5 px-2 font-bold text-black text-[10.5px] leading-snug break-words align-middle">
-                {it.rawDescription}
+                {it.displayDescription || it.rawDescription}
               </td>
               <td className="print-table-cell py-1.5 px-1.5 font-mono font-medium text-[9.5px] text-black break-words align-middle">
                 {it.batch} {it.expiry ? `(${it.expiry})` : ''}
@@ -282,7 +269,7 @@ export default function A4PrintSheet({
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Suppliers are ordered by highest medicine count first and flow continuously to minimize paper usage.
+              Suppliers are ordered by highest medicine count first and flow continuously to minimize paper usage. Page footers show the app name and page number automatically (leave Chrome &ldquo;Headers and footers&rdquo; unchecked to hide the browser URL).
             </p>
           </div>
 

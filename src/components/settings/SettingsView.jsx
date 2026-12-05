@@ -44,7 +44,7 @@ export default function SettingsView({
 
     try {
       setIsImporting(true);
-      setImportStatus({ type: 'info', message: 'Parsing LOCATION Master-List.xlsx...' });
+      setImportStatus({ type: 'info', message: `Parsing ${file.name}...` });
       const parsed = await parseMasterExcel(file);
       await onImportMasterCatalog(parsed.items);
       setImportStatus({
@@ -64,8 +64,9 @@ export default function SettingsView({
   const handleQuickLoadMaster = async () => {
     try {
       setIsImporting(true);
-      setImportStatus({ type: 'info', message: 'Loading pre-installed LOCATION Master-List.xlsx...' });
-      const res = await fetch('/sample-data/LOCATION Master-List.xlsx');
+      setImportStatus({ type: 'info', message: 'Loading pre-installed NEW RACK MASTER FILE 04-12-26.xlsx...' });
+      const res = await fetch('/sample-data/NEW%20RACK%20MASTER%20FILE%2004-12-26.xlsx');
+      if (!res.ok) throw new Error(`HTTP ${res.status} loading built-in catalog`);
       const buf = await res.arrayBuffer();
       const parsed = await parseMasterExcel(buf);
       await onImportMasterCatalog(parsed.items);
@@ -126,7 +127,7 @@ export default function SettingsView({
               <span>One-Time Master Medicine Catalog Import</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Upload <span className="font-semibold text-slate-700">LOCATION Master-List.xlsx</span> containing 5,148+ medicines and initial shelf coordinates.
+              Upload an updated Master Excel (e.g. <span className="font-semibold text-slate-700">NEW RACK MASTER FILE 04-12-26.xlsx</span>) with Product Name, Company, and Rack No. columns.
             </p>
           </div>
 
@@ -143,7 +144,7 @@ export default function SettingsView({
             <p className="font-semibold text-slate-800">
               {masterCount > 0
                 ? 'Master catalog is indexed and ready for daily inward matching.'
-                : 'Master catalog is empty. Upload LOCATION Master-List.xlsx to begin.'}
+                : 'Master catalog is empty. Upload NEW RACK MASTER FILE 04-12-26.xlsx to begin.'}
             </p>
             <p className="text-[11px] text-slate-500 mt-0.5">
               Daily folder imports preserve your custom staff rack updates.

@@ -13,13 +13,16 @@ import A4PrintSheet from './components/print/A4PrintSheet.jsx';
 import SettingsView from './components/settings/SettingsView.jsx';
 
 import { getAllMasterMedicines, saveMasterCatalog, addSingleMasterMedicine } from './core/storage/catalogRepository.js';
-import { getAllRackAssignments, saveRackAssignment, getStoreRackList } from './core/storage/rackRepository.js';
+import { getAllRackAssignments, saveRackAssignment, getStoreRackList, remapRackAssignments } from './core/storage/rackRepository.js';
 import { getLatestDailySession, saveDailySession, clearDailySessions, getSetting, saveSetting } from './core/storage/dailyRepository.js';
 
 import { parseMasterExcel } from './core/parsers/excelMasterParser.js';
 import { parsePdfSupplyInvoice, consolidateSuppliers } from './core/parsers/pdfPurchaseParser.js';
 import { parseCurrentStockExcel } from './core/parsers/excelStockParser.js';
-import { reconcileDailyInward } from './core/matching/multiTierMatcher.js';
+import { reconcileDailyInward, resyncSessionWithCatalog } from './core/matching/multiTierMatcher.js';
+
+const CURRENT_CATALOG_VERSION = '2026-12-04-6655';
+const BUILTIN_MASTER_URL = '/sample-data/NEW%20RACK%20MASTER%20FILE%2004-12-26.xlsx';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -81,30 +84,37 @@ export default function App() {
   useEffect(() => {
     async function initStorage() {
       try {
-        let [medicines, assignments, racks, session, savedProfile, savedPin] = await Promise.all([
+        let [medicines, assignments, racks, session, savedProfile, savedPin, catalogVersion] = await Promise.all([
           getAllMasterMedicines(),
           getAllRackAssignments(),
           getStoreRackList(),
           getLatestDailySession(),
           getSetting('store_profile'),
           getSetting('admin_pin', '2002'),
+          getSetting('master_catalog_version', ''),
         ]);
 
-        // Auto-seed pre-installed Master Medicine Catalog if empty
-        if (!medicines || medicines.length === 0) {
+        // Auto-seed or upgrade pre-installed Master Medicine Catalog to latest built-in file
+        let catalogUpgraded = false;
+        if (!medicines || medicines.length === 0 || catalogVersion !== CURRENT_CATALOG_VERSION) {
           try {
-            const res = await fetch('/sample-data/LOCATION Master-List.xlsx');
+            const res = await fetch(BUILTIN_MASTER_URL);
             if (res.ok) {
               const buf = await res.arrayBuffer();
               const parsed = await parseMasterExcel(buf);
               if (parsed && parsed.items && parsed.items.length > 0) {
-                await saveMasterCatalog(parsed.items, false);
+                if (medicines && medicines.length > 0) {
+                  assignments = await remapRackAssignments(medicines, parsed.items);
+                }
+                await saveMasterCatalog(parsed.items, true);
+                await saveSetting('master_catalog_version', CURRENT_CATALOG_VERSION);
                 medicines = await getAllMasterMedicines();
                 racks = await getStoreRackList();
+                catalogUpgraded = true;
               }
             }
           } catch (seedErr) {
-            console.warn('Auto-seed master catalog:', seedErr);
+            console.warn('Auto-seed/upgrade master catalog:', seedErr);
           }
         }
 
@@ -153,6 +163,17 @@ export default function App() {
         if (savedPin) setAdminPin(savedPin);
 
         if (session) {
+          const needsCatalogResync =
+            medicines &&
+            medicines.length > 0 &&
+            (catalogUpgraded || session.masterCatalogVersion !== CURRENT_CATALOG_VERSION);
+          if (needsCatalogResync) {
+            session = {
+              ...resyncSessionWithCatalog(session, medicines, assignments),
+              masterCatalogVersion: CURRENT_CATALOG_VERSION,
+            };
+            await saveDailySession(session);
+          }
           setDailySession(session);
           setDailyInwardItems(session.items || []);
           setDailySuppliers(consolidateSuppliers(session.suppliers || []));
@@ -201,12 +222,13 @@ export default function App() {
         summary: reconciliation.summary,
         items: reconciliation.reconciledItems,
         suppliers: updatedSuppliers,
+        masterCatalogVersion: CURRENT_CATALOG_VERSION,
         importedAt: new Date().toISOString(),
       };
 
-      await saveDailySession(sessionData);
+      const savedSession = await saveDailySession(sessionData);
 
-      setDailySession(sessionData);
+      setDailySession(savedSession);
       setDailyInwardItems(reconciliation.reconciledItems);
       setDailySuppliers(updatedSuppliers);
       setDailySummary(reconciliation.summary);
@@ -223,6 +245,20 @@ export default function App() {
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  // Helper: keep active Daily Session (Dashboard + Print Sheet) synced whenever Medicine Records change
+  const syncActiveSessionWithCatalog = async (nextMeds, nextAssignments) => {
+    if (!dailySession) return;
+    const synced = {
+      ...resyncSessionWithCatalog(dailySession, nextMeds, nextAssignments),
+      masterCatalogVersion: CURRENT_CATALOG_VERSION,
+    };
+    const saved = await saveDailySession(synced);
+    setDailySession(saved);
+    setDailyInwardItems(saved.items || []);
+    setDailySuppliers(consolidateSuppliers(saved.suppliers || []));
+    setDailySummary(saved.summary || null);
   };
 
   // Handle Staff Rack Assignment Update (Optimized for HDD: incremental in-memory rack list update)
@@ -246,16 +282,44 @@ export default function App() {
         item.id === medicineCode ||
         `NEW-${item.id}` === strCode;
 
-      setDailyInwardItems((prev) =>
-        prev.map((item) => (isMatch(item) ? { ...item, rackLocation: cleanRack } : item))
-      );
+      const applyRackUpdate = (item) =>
+        isMatch(item)
+          ? {
+              ...item,
+              rackLocation: cleanRack,
+              notes:
+                !cleanRack && (item.matchStatus === 'unmatched' || !item.matchedMasterCode)
+                  ? 'Please check'
+                  : item.notes === 'Please check'
+                    ? ''
+                    : item.notes || '',
+            }
+          : item;
 
-      setDailySuppliers((prev) =>
-        prev.map((sup) => ({
-          ...sup,
-          items: sup.items.map((item) => (isMatch(item) ? { ...item, rackLocation: cleanRack } : item)),
-        }))
-      );
+      const nextItems = dailyInwardItems.map(applyRackUpdate);
+      const nextSuppliers = dailySuppliers.map((sup) => ({
+        ...sup,
+        items: (sup.items || []).map(applyRackUpdate),
+      }));
+      const locatedCount = nextItems.filter((it) => it.rackLocation && it.matchStatus !== 'fuzzy').length;
+      const readinessPercent =
+        nextItems.length > 0 ? Math.round((locatedCount / nextItems.length) * 100) : 0;
+      const nextSummary = dailySummary ? { ...dailySummary, locatedCount, readinessPercent } : null;
+
+      setDailyInwardItems(nextItems);
+      setDailySuppliers(nextSuppliers);
+      if (nextSummary) setDailySummary(nextSummary);
+
+      if (dailySession) {
+        const nextSession = {
+          ...dailySession,
+          items: nextItems,
+          suppliers: nextSuppliers,
+          summary: nextSummary || dailySession.summary,
+        };
+        setDailySession(nextSession);
+        await saveDailySession(nextSession);
+      }
 
       if (cleanRack) {
         setStoreRacks((prev) => (prev.includes(cleanRack) ? prev : [...prev, cleanRack].sort()));
@@ -288,6 +352,7 @@ export default function App() {
           prev.includes(record.initialRack) ? prev : [...prev, record.initialRack].sort()
         );
       }
+      await syncActiveSessionWithCatalog(updatedMeds, updatedAssignments);
 
       showToast('Medicine Added', `${record.name} registered (#${record.code})`);
       return record;
@@ -300,11 +365,21 @@ export default function App() {
 
   // Handle Master Catalog Import
   const handleImportMasterCatalog = async (items) => {
-    await saveMasterCatalog(items);
-    setMasterMedicines(items);
-    const racks = await getStoreRackList();
+    const nextAssignments =
+      masterMedicines && masterMedicines.length > 0
+        ? await remapRackAssignments(masterMedicines, items)
+        : rackAssignments;
+    await saveMasterCatalog(items, true);
+    await saveSetting('master_catalog_version', CURRENT_CATALOG_VERSION);
+    const [savedMeds, racks] = await Promise.all([
+      getAllMasterMedicines(),
+      getStoreRackList(),
+    ]);
+    setMasterMedicines(savedMeds);
+    setRackAssignments(nextAssignments);
     setStoreRacks(racks);
-    showToast('Catalog Loaded', `${items.length.toLocaleString()} medicines indexed into Master Catalog.`);
+    await syncActiveSessionWithCatalog(savedMeds, nextAssignments);
+    showToast('Catalog Loaded', `${savedMeds.length.toLocaleString()} medicines indexed into Master Catalog.`);
   };
 
   // Handle System Backup Export
@@ -477,6 +552,7 @@ export default function App() {
               <A4PrintSheet
                 reportDate={dailySession ? dailySession.reportDate : null}
                 dailyInwardItems={dailyInwardItems}
+                masterMedicines={masterMedicines}
                 rackAssignments={rackAssignments}
                 storeProfile={storeProfile}
               />

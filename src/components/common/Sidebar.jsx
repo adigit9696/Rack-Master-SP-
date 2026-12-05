@@ -165,9 +165,6 @@ export default function Sidebar({
             <p className="text-[11px] font-semibold text-slate-200 truncate">
               Powered by Oasis Medteck
             </p>
-            <p className="text-[10px] text-slate-400 font-mono">
-              Offline Pharmacy Suite
-            </p>
           </div>
         </div>
       </div>
