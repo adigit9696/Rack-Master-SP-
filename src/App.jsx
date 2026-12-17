@@ -14,7 +14,7 @@ import SettingsView from './components/settings/SettingsView.jsx';
 
 import { getAllMasterMedicines, saveMasterCatalog, addSingleMasterMedicine } from './core/storage/catalogRepository.js';
 import { getAllRackAssignments, saveRackAssignment, getStoreRackList, remapRackAssignments } from './core/storage/rackRepository.js';
-import { getLatestDailySession, saveDailySession, clearDailySessions, getSetting, saveSetting } from './core/storage/dailyRepository.js';
+import { getAllDailySessions, saveDailySession, clearDailySessions, getSetting, saveSetting } from './core/storage/dailyRepository.js';
 
 import { parseMasterExcel } from './core/parsers/excelMasterParser.js';
 import { parsePdfSupplyInvoice, consolidateSuppliers } from './core/parsers/pdfPurchaseParser.js';
@@ -31,11 +31,12 @@ export default function App() {
   const [rackAssignments, setRackAssignments] = useState(new Map());
   const [storeRacks, setStoreRacks] = useState([]);
 
-  // Active Daily Session State
+  // Active Daily Session State & Saved History
   const [dailySession, setDailySession] = useState(null);
   const [dailyInwardItems, setDailyInwardItems] = useState([]);
   const [dailySuppliers, setDailySuppliers] = useState([]);
   const [dailySummary, setDailySummary] = useState(null);
+  const [savedSessions, setSavedSessions] = useState([]);
 
   // UI States
   const [showUploadSection, setShowUploadSection] = useState(true);
@@ -84,11 +85,11 @@ export default function App() {
   useEffect(() => {
     async function initStorage() {
       try {
-        let [medicines, assignments, racks, session, savedProfile, savedPin, catalogVersion] = await Promise.all([
+        let [medicines, assignments, racks, allSessions, savedProfile, savedPin, catalogVersion] = await Promise.all([
           getAllMasterMedicines(),
           getAllRackAssignments(),
           getStoreRackList(),
-          getLatestDailySession(),
+          getAllDailySessions(),
           getSetting('store_profile'),
           getSetting('admin_pin', '2002'),
           getSetting('master_catalog_version', ''),
@@ -162,30 +163,67 @@ export default function App() {
         if (savedProfile) setStoreProfile(savedProfile);
         if (savedPin) setAdminPin(savedPin);
 
-        if (session) {
-          const needsCatalogResync =
-            medicines &&
-            medicines.length > 0 &&
-            (catalogUpgraded || session.masterCatalogVersion !== CURRENT_CATALOG_VERSION);
-          if (needsCatalogResync) {
-            session = {
-              ...resyncSessionWithCatalog(session, medicines, assignments),
-              masterCatalogVersion: CURRENT_CATALOG_VERSION,
-            };
-            await saveDailySession(session);
-          }
-          setDailySession(session);
-          setDailyInwardItems(session.items || []);
-          setDailySuppliers(consolidateSuppliers(session.suppliers || []));
-          setDailySummary(session.summary || null);
-          setShowUploadSection(false);
-        }
+        // Keep saved sessions in history without auto-loading previous work onto Dashboard
+        const sortedHistory = [...(allSessions || [])].sort((a, b) =>
+          String(b.importedAt || '').localeCompare(String(a.importedAt || ''))
+        );
+        setSavedSessions(sortedHistory);
+        setShowUploadSection(true);
       } catch (err) {
         console.error('Storage initialization failed:', err);
       }
     }
     initStorage();
   }, []);
+
+  const refreshSavedHistory = async () => {
+    const all = await getAllDailySessions();
+    const sorted = [...(all || [])].sort((a, b) =>
+      String(b.importedAt || '').localeCompare(String(a.importedAt || ''))
+    );
+    setSavedSessions(sorted);
+    return sorted;
+  };
+
+  // Explicit user action: Load a previous session from IndexedDB history
+  const handleLoadPreviousWork = async (sessionId) => {
+    try {
+      const target =
+        (sessionId && savedSessions.find((s) => s.id === sessionId)) || savedSessions[0];
+      if (!target) {
+        showToast('No Saved Work', 'No previous daily session found in history.', 'warning');
+        return;
+      }
+
+      let activeSession = target;
+      if (
+        masterMedicines &&
+        masterMedicines.length > 0 &&
+        activeSession.masterCatalogVersion !== CURRENT_CATALOG_VERSION
+      ) {
+        const resynced = {
+          ...resyncSessionWithCatalog(activeSession, masterMedicines, rackAssignments),
+          masterCatalogVersion: CURRENT_CATALOG_VERSION,
+        };
+        activeSession = await saveDailySession(resynced);
+        await refreshSavedHistory();
+      }
+
+      setDailySession(activeSession);
+      setDailyInwardItems(activeSession.items || []);
+      setDailySuppliers(consolidateSuppliers(activeSession.suppliers || []));
+      setDailySummary(activeSession.summary || null);
+      setShowUploadSection(false);
+      showToast(
+        'Previous Work Loaded',
+        `Restored session dated ${activeSession.reportDate || 'previous'} (${(activeSession.items || []).length} items).`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Failed to load previous session:', err);
+      showToast('Load Error', err.message || 'Failed to load previous work.', 'error');
+    }
+  };
 
   // Handle Daily Folder Processing
   const handleProcessFolder = async (pdfFile, stockFile) => {
@@ -227,6 +265,7 @@ export default function App() {
       };
 
       const savedSession = await saveDailySession(sessionData);
+      await refreshSavedHistory();
 
       setDailySession(savedSession);
       setDailyInwardItems(reconciliation.reconciledItems);
@@ -259,6 +298,7 @@ export default function App() {
     setDailyInwardItems(saved.items || []);
     setDailySuppliers(consolidateSuppliers(saved.suppliers || []));
     setDailySummary(saved.summary || null);
+    await refreshSavedHistory();
   };
 
   // Handle Staff Rack Assignment Update (Optimized for HDD: incremental in-memory rack list update)
@@ -436,6 +476,7 @@ export default function App() {
       setDailyInwardItems([]);
       setDailySuppliers([]);
       setDailySummary(null);
+      setSavedSessions([]);
       setShowUploadSection(true);
       showToast('Daily Cache Cleared', 'Inward shipment session cleared.');
     }
@@ -505,6 +546,8 @@ export default function App() {
                   onProcessFolder={handleProcessFolder}
                   isProcessing={isProcessing}
                   activeSessionDate={dailySession ? dailySession.reportDate : null}
+                  savedSessions={savedSessions}
+                  onLoadPreviousWork={handleLoadPreviousWork}
                 />
               )}
 

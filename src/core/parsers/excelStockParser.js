@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { normalize, stripPack, tokenize, jaccardSimilarity } from '../matching/normalizer.js';
+import { normalize, stripPack, tokenize, jaccardSimilarity, isTruncatedTokenMatch } from '../matching/normalizer.js';
 
 export function buildStockIndex(stockItems) {
   const normCompositeMap = new Map();
@@ -16,33 +16,37 @@ export function buildStockIndex(stockItems) {
     if (stripped && !strippedMap.has(stripped)) strippedMap.set(stripped, item);
   }
 
-  function lookupStock(query, altQuery = '') {
-    if (!query && !altQuery) return { display: '-', boxes: 0, loose: 0 };
+  function lookupStockEntry(query, altQuery = '') {
+    if (!query && !altQuery) return null;
 
     const candidates = [query, altQuery].filter(Boolean);
     for (const q of candidates) {
       const norm = normalize(q);
       if (!norm) continue;
 
-      if (normCompositeMap.has(norm)) return normCompositeMap.get(norm).closingStock;
-      if (normDescMap.has(norm)) return normDescMap.get(norm).closingStock;
+      if (normCompositeMap.has(norm)) return normCompositeMap.get(norm);
+      if (normDescMap.has(norm)) return normDescMap.get(norm);
 
       const stripped = stripPack(norm);
       if (stripped && strippedMap.has(stripped)) {
-        return strippedMap.get(stripped).closingStock;
+        return strippedMap.get(stripped);
       }
     }
 
-    // Prefix & whole-word match
+    // Prefix, whole-word & MARG 27-28 char truncation match
     for (const q of candidates) {
       const norm = normalize(q);
       if (!norm || norm.length < 4) continue;
       for (const item of stockItems) {
         const itemNormDesc = normalize(item.description);
+        const itemNormComp = normalize(item.compositeName);
         if (itemNormDesc.length >= 4) {
           if (norm === itemNormDesc || norm.startsWith(itemNormDesc + ' ') || itemNormDesc.startsWith(norm + ' ')) {
-            return item.closingStock;
+            return item;
           }
+        }
+        if (isTruncatedTokenMatch(norm, itemNormComp) || isTruncatedTokenMatch(norm, itemNormDesc)) {
+          return item;
         }
       }
     }
@@ -71,14 +75,19 @@ export function buildStockIndex(stockItems) {
         }
       }
       if (bestScore >= 0.70 && bestItem) {
-        return bestItem.closingStock;
+        return bestItem;
       }
     }
 
-    return { display: '-', boxes: 0, loose: 0 };
+    return null;
   }
 
-  return { lookupStock, normCompositeMap, normDescMap, strippedMap };
+  function lookupStock(query, altQuery = '') {
+    const entry = lookupStockEntry(query, altQuery);
+    return entry ? entry.closingStock : { display: '-', boxes: 0, loose: 0 };
+  }
+
+  return { lookupStock, lookupStockEntry, normCompositeMap, normDescMap, strippedMap };
 }
 
 /**

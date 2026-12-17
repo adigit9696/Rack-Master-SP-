@@ -1,4 +1,4 @@
-import { normalize, collapse, stripPack, tokenize, jaccardSimilarity } from './normalizer.js';
+import { normalize, collapse, stripPack, tokenize, jaccardSimilarity, isTruncatedTokenMatch } from './normalizer.js';
 import { splitMergedBillToken } from '../parsers/pdfPurchaseCore.js';
 
 /**
@@ -67,6 +67,16 @@ function resolveEffectiveRack(pdfItem, matchedMaster, rackOverridesMap) {
   return '';
 }
 
+function findTruncatedMasterMatch(normDesc, tokenList) {
+  if (!normDesc || !tokenList || tokenList.length === 0) return null;
+  for (const entry of tokenList) {
+    if (isTruncatedTokenMatch(normDesc, entry.norm)) {
+      return entry.med;
+    }
+  }
+  return null;
+}
+
 /**
  * Resolves live Medicine Record details and rack coordinate for a single print/inward item.
  */
@@ -105,6 +115,13 @@ export function resolvePrintItemWithCatalog(rawItem, masterIndex, rackOverridesM
         matchedMaster = strippedMap.get(strippedDesc);
         resolvedStatus = 'matched';
         resolvedConfidence = 0.85;
+      } else {
+        const truncatedHit = findTruncatedMasterMatch(normDesc, masterIndex.tokenList);
+        if (truncatedHit) {
+          matchedMaster = truncatedHit;
+          resolvedStatus = 'matched';
+          resolvedConfidence = 0.90;
+        }
       }
     }
   }
@@ -243,15 +260,23 @@ export function reconcileDailyInward(pdfItems, stockInput, masterMedicines, rack
       matchTier = 'Tier 1: Collapsed Match';
     }
 
-    // Tier 2: Check Stock Map Description + Packing
-    if (!matchedMaster && actualStockMap.has(normName)) {
-      const stockEntry = actualStockMap.get(normName);
-      const compositeNorm = normalize(stockEntry.compositeName);
-      if (exactMap.has(compositeNorm)) {
-        matchedMaster = exactMap.get(compositeNorm);
-        matchStatus = 'matched';
-        matchConfidence = 0.95;
-        matchTier = 'Tier 2: Composite Match';
+    // Tier 2: Check Stock Map / Stock Index (recovers untruncated composite name for Master Catalog lookup)
+    if (!matchedMaster) {
+      const stockEntry = actualStockMap.has(normName)
+        ? actualStockMap.get(normName)
+        : actualStockIndex && typeof actualStockIndex.lookupStockEntry === 'function'
+          ? actualStockIndex.lookupStockEntry(rawDesc)
+          : null;
+      if (stockEntry && stockEntry.compositeName) {
+        const compositeNorm = normalize(stockEntry.compositeName);
+        const compositeCollapsed = collapse(compositeNorm);
+        const hit = exactMap.get(compositeNorm) || collapsedMap.get(compositeCollapsed);
+        if (hit) {
+          matchedMaster = hit;
+          matchStatus = 'matched';
+          matchConfidence = 0.95;
+          matchTier = 'Tier 2: Composite Match';
+        }
       }
     }
 
@@ -261,6 +286,17 @@ export function reconcileDailyInward(pdfItems, stockInput, masterMedicines, rack
       matchStatus = 'matched';
       matchConfidence = 0.85;
       matchTier = 'Tier 3: Pack-Stripped';
+    }
+
+    // Tier 3b: MARG ERP 27-28 Char Truncation Prefix Match
+    if (!matchedMaster && normName) {
+      const truncatedHit = findTruncatedMasterMatch(normName, tokenList);
+      if (truncatedHit) {
+        matchedMaster = truncatedHit;
+        matchStatus = 'matched';
+        matchConfidence = 0.90;
+        matchTier = 'Tier 3: Truncated Match';
+      }
     }
 
     // Tier 4: Token Jaccard Similarity Fuzzy Match

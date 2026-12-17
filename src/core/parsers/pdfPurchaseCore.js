@@ -6,9 +6,9 @@
  */
 
 const PACKING_UNIT_SPLIT_RE =
-  /^(\d+\s*\*\s*\d+\s*(?:TABS|TAB|CAPS|CAP|SYPS|SYP|PCS|PC|DROPS|DROP|ML|GM|INJ|GEL|KIT|OINT|PAIR|MG|MCG|LTR|KG))(?!S\b)([A-Z0-9._/-]{2,}|[0-9]+)$/i;
+  /^(\d+\s*\*\s*\d+\s*(?:TABS|TAB|CAPS|CAP|SYPS|SYP|PCS|PC|DROPS|DROP|ML|GM|G|INJ|GEL|KIT|OINT|PAIR|MG|MCG|LTR|KG|STRP|STRIPS|STRIP|SACHET|VIAL|AMPL|AMP|TUBE))(?!S\b)([A-Z0-9._/-]{2,}|[0-9]+)$/i;
 const TRAILING_UNIT_SPLIT_RE =
-  /^(TABS|TAB|CAPS|CAP|SYPS|SYP|PCS|PC|DROPS|DROP|ML|GM|INJ|GEL|KIT|OINT|PAIR)(?!S\b)([A-Z0-9._/-]{2,}|[0-9]+)$/i;
+  /^(TABS|TAB|CAPS|CAP|SYPS|SYP|PCS|PC|DROPS|DROP|ML|GM|INJ|GEL|KIT|OINT|PAIR|STRP|STRIPS|STRIP|SACHET|VIAL|AMPL|AMP|TUBE)(?!S\b)([A-Z0-9._/-]{2,}|[0-9]+)$/i;
 const EXPIRY_TAIL_RE =
   /^(.*?)((?:0?[1-9]|1[0-2])\/(?:2[4-9]|3\d|20[2-3]\d))$/;
 const BILL_MERGED_RE =
@@ -185,10 +185,11 @@ function splitPackingAndBatch(tokens, batchStartIndexHint) {
     return { descTokens: out, batch: packMerged[2] };
   }
 
-  // Case 2: Previous token is "1*10" / "1*15" and last token is "TABAKL0288" or "MLGP-26393"
+  // Case 2: Previous token is unitless packing ("1*10" / "1*15") and last token is "TABAKL0288" or "MLGP-26393"
+  // Do NOT split if prev token already ends with a unit (e.g. "1*100ML ML26369" -> batch is "ML26369")
   if (out.length >= 2) {
     const unitMerged = lastTok.match(TRAILING_UNIT_SPLIT_RE);
-    if (unitMerged && /\d/.test(out[lastIdx - 1])) {
+    if (unitMerged && /\d\s*\*\s*\d+$/.test(out[lastIdx - 1])) {
       out[lastIdx] = unitMerged[1];
       return { descTokens: out, batch: unitMerged[2] };
     }
@@ -199,17 +200,26 @@ function splitPackingAndBatch(tokens, batchStartIndexHint) {
     return { descTokens: out, batch: '' };
   }
 
-  // Case 4: Standard separate batch token (e.g. "BSG2503", "KU0001", "ND", "31", "7A2X")
+  const isPackingToken = (tok) =>
+    /^\d+\s*\*\s*\d*[A-Z]*$/i.test(tok) ||
+    /^\d+(?:\.\d+)?\s*(?:G|GM|ML|KG|MG|MCG|LTR|PC|PCS)$/i.test(tok) ||
+    /^(TAB|TABS|CAP|CAPS|SYP|ML|GM|PCS|INJ|GEL|KIT|DROPS?|OINT|PAIR|PC|STRP|STRIP|STRIPS|SACHET|VIAL|AMPL|AMP|TUBE)$/i.test(tok);
+
+  // Case 4: Standard separate batch token (including spaced batch suffix like "1*15TAB 01567A A")
   if (out.length >= 2 && batchStartIndexHint) {
+    if (
+      out.length >= 3 &&
+      isPackingToken(out[lastIdx - 2]) &&
+      /\d/.test(out[lastIdx - 1]) &&
+      lastTok.length <= 3
+    ) {
+      return { descTokens: out.slice(0, lastIdx - 1), batch: `${out[lastIdx - 1]} ${lastTok}` };
+    }
     return { descTokens: out.slice(0, lastIdx), batch: lastTok };
   }
 
   // Even without expiry date, if previous token looks like packing, treat last token as batch
-  if (
-    out.length >= 2 &&
-    (/^\d+\s*\*\s*\d*[A-Z]*$/i.test(out[lastIdx - 1]) ||
-      /^(TAB|CAP|SYP|ML|GM|PCS|INJ|GEL|KIT|DROPS?|OINT|PAIR|PC)$/i.test(out[lastIdx - 1]))
-  ) {
+  if (out.length >= 2 && isPackingToken(out[lastIdx - 1])) {
     return { descTokens: out.slice(0, lastIdx), batch: lastTok };
   }
 

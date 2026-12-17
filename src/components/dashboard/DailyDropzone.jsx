@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import {
   FolderOpen,
   FilePdf,
@@ -8,15 +8,29 @@ import {
   ArrowRight,
   Lightning,
   CalendarBlank,
+  ClockCounterClockwise,
 } from '@phosphor-icons/react';
 import { scanDroppedItems, scanFileInput } from '../../core/parsers/folderScanner.js';
 
-export default function DailyDropzone({ onProcessFolder, isProcessing, activeSessionDate }) {
+export default function DailyDropzone({
+  onProcessFolder,
+  isProcessing,
+  activeSessionDate,
+  savedSessions = [],
+  onLoadPreviousWork,
+}) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [scannedFiles, setScannedFiles] = useState(null);
   const [scanErrors, setScanErrors] = useState([]);
+  const [selectedSessionId, setSelectedSessionId] = useState('');
   const folderInputRef = useRef(null);
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (savedSessions && savedSessions.length > 0 && !selectedSessionId) {
+      setSelectedSessionId(savedSessions[0].id);
+    }
+  }, [savedSessions, selectedSessionId]);
 
   const handleDragOver = (e) => {
     e.preventDefault();
@@ -109,11 +123,45 @@ export default function DailyDropzone({ onProcessFolder, isProcessing, activeSes
           </p>
         </div>
 
-        {activeSessionDate && (
+        {activeSessionDate ? (
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-mono text-emerald-900 w-fit">
             <CalendarBlank size={13} weight="bold" className="text-emerald-700" />
             <span className="font-semibold">Session: {activeSessionDate}</span>
           </div>
+        ) : (
+          savedSessions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {savedSessions.length > 1 && (
+                <select
+                  aria-label="Select saved work session"
+                  value={selectedSessionId || savedSessions[0]?.id || ''}
+                  onChange={(e) => setSelectedSessionId(e.target.value)}
+                  className="text-xs font-mono font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
+                >
+                  {savedSessions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.reportDate} ({s.totalPurchasedLines || (s.items || []).length} items)
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onLoadPreviousWork && onLoadPreviousWork(selectedSessionId || savedSessions[0]?.id)}
+                disabled={isProcessing}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-forest-900 hover:bg-forest-800 text-white text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 active:scale-[0.98]"
+              >
+                <ClockCounterClockwise size={14} weight="bold" className="text-emerald-400" />
+                <span>
+                  Load Previous Work
+                  {savedSessions.length === 1 && savedSessions[0]?.reportDate
+                    ? ` (${savedSessions[0].reportDate})`
+                    : ''}
+                </span>
+              </button>
+            </div>
+          )
         )}
       </div>
 

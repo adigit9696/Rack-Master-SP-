@@ -173,6 +173,11 @@ export default function A4PrintSheet({
           );
         })}
       </tbody>
+      <tfoot className="print-legacy-table-spacer" aria-hidden="true">
+        <tr>
+          <td colSpan={9} />
+        </tr>
+      </tfoot>
     </table>
   );
 
@@ -454,6 +459,16 @@ export default function A4PrintSheet({
           </div>
         )}
       </div>
+
+      {/* Legacy Chrome 109 Running Page Footer (Automatically hidden on Chrome 129+ where @page margin boxes render App Name & Page X / Y) */}
+      {displayedGroups.length > 0 && (
+        <div className="print-legacy-running-footer" aria-hidden="true">
+          <span>Sarita Pharmacy · Rack Master</span>
+          <span className="font-mono text-[8pt] text-slate-600">
+            {reportDate ? `Date: ${reportDate}` : ''}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
